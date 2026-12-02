@@ -1,12 +1,10 @@
-// Seeded randomness for POLARITY DRIFT. The simulation never touches Math.random:
-// every roll flows through one of these generators, so a seed plus an input script
-// always replays the identical run (the bot test and the screenshot scenes rely on it).
+// Seeded RNG: the sim never touches Math.random, so a seed plus an input
+// script always replays the identical run.
 
 export function createRng(seed) {
   const rng = {
     state: (seed >>> 0) || 0x9e3779b9,
     next() {
-      // mulberry32: tiny, fast, good enough spread for spawn rolls.
       rng.state = (rng.state + 0x6d2b79f5) >>> 0;
       let t = rng.state;
       t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -32,7 +30,6 @@ export function createRng(seed) {
   return rng;
 }
 
-// Small helpers shared by the simulation and the renderer.
 export function clamp(value, min, max) {
   return value < min ? min : value > max ? max : value;
 }

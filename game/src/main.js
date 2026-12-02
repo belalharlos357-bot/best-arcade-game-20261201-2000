@@ -1,6 +1,5 @@
-// POLARITY DRIFT entry point: canvas setup and letterboxing, the fixed-timestep
-// game loop with hit-stop and slow-motion, event routing into audio and effects,
-// best-score persistence, and the ?shot= staging hook the screenshots use.
+// POLARITY DRIFT entry: canvas, fixed-timestep loop with hit-stop/slow-mo,
+// per-mode best persistence, and the ?shot= staging hook.
 
 import { ARENA_HEIGHT, ARENA_WIDTH, SIM_STEP } from './config.js';
 import { createAudio, ensureAudio, playEventSound, toggleMute, updateMusic } from './audio.js';
@@ -10,23 +9,25 @@ import { drawFrame } from './render.js';
 import { stageShot } from './shots.js';
 import { SCREEN_OVER, SCREEN_PLAYING, SCREEN_TITLE, createWorld, stepWorld } from './world.js';
 
-const BEST_KEY = 'polarity-drift-best';
+const BEST_KEY = 'polarity-drift-bests-v3';
 
-function readBest() {
+function readBests() {
   try {
-    const raw = window.localStorage.getItem(BEST_KEY);
-    const value = raw ? parseInt(raw, 10) : 0;
-    return Number.isFinite(value) && value > 0 ? value : 0;
+    const parsed = JSON.parse(window.localStorage.getItem(BEST_KEY) || '{}');
+    return {
+      endless: Math.max(0, parsed.endless | 0),
+      bossrush: Math.max(0, parsed.bossrush | 0),
+      blitz: Math.max(0, parsed.blitz | 0),
+    };
   } catch (err) {
-    return 0;
+    return { endless: 0, bossrush: 0, blitz: 0 };
   }
 }
 
-function writeBest(value) {
+function writeBests(bests) {
   try {
-    window.localStorage.setItem(BEST_KEY, String(Math.floor(value)));
+    window.localStorage.setItem(BEST_KEY, JSON.stringify(bests));
   } catch (err) {
-    // Storage may be blocked on the hosting origin; the game plays on without it.
   }
 }
 
@@ -80,7 +81,8 @@ function boot() {
   }
 
   const world = createWorld(seed);
-  world.best = readBest();
+  world.modeBests = readBests();
+  world.best = world.modeBests.endless;
   const fx = createEffects(seed);
   const input = createInput(canvas, toLogical);
   let clock = 0;
@@ -106,8 +108,6 @@ function boot() {
     if (frameInput.interacted) ensureAudio(audio);
     if (frameInput.mutePressed) toggleMute(audio);
 
-    // Hit-stop freezes the simulation for a few dozen milliseconds on heavy kills;
-    // slow-motion stretches time after a death. Both keep rendering.
     let simDt = realDt;
     if (fx.hitStopTimer > 0) {
       fx.hitStopTimer -= realDt;
@@ -119,13 +119,13 @@ function boot() {
 
     let firstStep = true;
     while (accumulator >= SIM_STEP) {
-      const stepInput = firstStep ? frameInput : { ...frameInput, swapPressed: false, dashPressed: false, bombPressed: false, pausePressed: false, restartPressed: false, startPressed: false, mutePressed: false };
+      const stepInput = firstStep ? frameInput : { ...frameInput, swapPressed: false, dashPressed: false, bombPressed: false, pausePressed: false, restartPressed: false, startPressed: false, mutePressed: false, modePrevPressed: false, modeNextPressed: false, modePick: -1 };
       firstStep = false;
       stepWorld(world, stepInput, SIM_STEP);
       for (const event of world.events) {
         applyEvent(fx, event);
         playEventSound(audio, event);
-        if (event.type === 'gameOver') writeBest(world.best);
+        if (event.type === 'gameOver') writeBests(world.modeBests);
       }
       accumulator -= SIM_STEP;
     }

@@ -1,8 +1,5 @@
-// POLARITY DRIFT audio: every sound is synthesized with WebAudio oscillators and
-// filtered noise — no audio files. Amber and cyan have their own pitches so the
-// player hears their current polarity. Music is a small step sequencer whose arp
-// density rises with the wave. Everything is guarded: a blocked AudioContext
-// (autoplay policy, headless browser) must never crash the game.
+// POLARITY DRIFT audio: all WebAudio-synthesized, no files. Amber and cyan
+// have their own pitches; a step sequencer's arp density rises with the wave.
 
 export function createAudio() {
   const audio = {
@@ -61,7 +58,6 @@ function tone(audio, frequency, endFrequency, seconds, type, volume, delay) {
     osc.start(start);
     osc.stop(start + seconds + 0.02);
   } catch (err) {
-    // A silent frame is always better than a crashed one.
   }
 }
 
@@ -86,7 +82,6 @@ function noiseBurst(audio, seconds, volume, filterFrequency) {
     gain.connect(audio.master);
     source.start();
   } catch (err) {
-    // Ignore: audio is decoration, never a dependency.
   }
 }
 
@@ -190,7 +185,7 @@ export function playEventSound(audio, event) {
     case 'shoot': playShoot(audio, event.polarity); break;
     case 'swap': playSwap(audio, event.polarity); break;
     case 'dash': playDash(audio); break;
-    case 'enemyDie': playExplosion(audio, event.kind === 'bulwark' || event.kind === 'crown' || event.kind === 'maw' || event.elite); break;
+    case 'enemyDie': playExplosion(audio, event.kind === 'bulwark' || event.kind === 'crown' || event.kind === 'maw' || event.kind === 'prism' || event.kind === 'eclipse' || event.elite); break;
     case 'graze': playGraze(audio); break;
     case 'pickup': playPickup(audio, event.kind); break;
     case 'powerup': playPowerup(audio); break;
@@ -209,6 +204,15 @@ export function playEventSound(audio, event) {
     case 'bossAlarm': playBossAlarm(audio); break;
     case 'shieldFlare': playShieldFlare(audio); break;
     case 'bossDie': playExplosion(audio, true); break;
+    case 'sniperAim': playTelegraph(audio); break;
+    case 'sniperFire': tone(audio, 1400, 300, 0.14, 'sawtooth', 0.08); break;
+    case 'mirrorBlink': tone(audio, 900, 1600, 0.12, 'sine', 0.07); break;
+    case 'arcZap': noiseBurst(audio, 0.08, 0.06, 5000); tone(audio, 1800, 900, 0.07, 'square', 0.04); break;
+    case 'phoenixSave': playAegisSave(audio); tone(audio, 660, 990, 0.2, 'sine', 0.07, 0.05); break;
+    case 'eventStart': playBossAlarm(audio); break;
+    case 'stormFlip': playSwap(audio, event.polarity || 0); break;
+    case 'bossWallTelegraph': playTelegraph(audio); break;
+    case 'bossWall': noiseBurst(audio, 0.16, 0.08, 900); break;
     default: break;
   }
 }
@@ -216,7 +220,6 @@ export function playEventSound(audio, event) {
 const BASS_LINE = [55, 0, 55, 0, 65.4, 0, 55, 0, 49, 0, 49, 0, 73.4, 0, 82.4, 0];
 const ARP_NOTES = [220, 261.6, 329.6, 440, 523.3, 659.3, 880, 659.3];
 
-// A 16th-note sequencer at 132 BPM: sub bass always, arp notes fade in as waves climb.
 export function updateMusic(audio, dt, wave, playing) {
   if (!audio.context || audio.muted) return;
   audio.intensity = playing ? Math.min(1, 0.25 + wave * 0.09) : 0.18;

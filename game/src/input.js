@@ -1,6 +1,5 @@
-// POLARITY DRIFT input: keyboard and mouse state sampled fresh every frame so a
-// key press moves the ship in the same frame it lands. One-shot actions (swap,
-// dash, bomb, pause, restart, mute) are edge-triggered and cleared after each read.
+// POLARITY DRIFT input: keyboard/mouse sampled per frame; one-shot actions
+// (swap, dash, bomb, mode pick…) are edge-triggered and cleared after a read.
 
 export function createInput(canvas, toLogical) {
   const input = {
@@ -8,7 +7,7 @@ export function createInput(canvas, toLogical) {
     mouseX: 640,
     mouseY: 300,
     mouseDown: false,
-    edges: { swap: false, dash: false, bomb: false, pause: false, restart: false, start: false, mute: false },
+    edges: { swap: false, dash: false, bomb: false, pause: false, restart: false, start: false, mute: false, modePrev: false, modeNext: false, modePick: -1 },
     interacted: false,
   };
 
@@ -29,6 +28,11 @@ export function createInput(canvas, toLogical) {
     if (code === 'KeyR') input.edges.restart = true;
     if (code === 'Enter') input.edges.start = true;
     if (code === 'KeyM') input.edges.mute = true;
+    if (code === 'ArrowLeft' || code === 'KeyA') input.edges.modePrev = true;
+    if (code === 'ArrowRight' || code === 'KeyD') input.edges.modeNext = true;
+    if (code === 'Digit1') input.edges.modePick = 0;
+    if (code === 'Digit2') input.edges.modePick = 1;
+    if (code === 'Digit3') input.edges.modePick = 2;
   });
 
   window.addEventListener('keyup', (event) => {
@@ -67,7 +71,6 @@ export function createInput(canvas, toLogical) {
   return input;
 }
 
-// Reads one frame of input in the shape world.stepWorld expects, clearing edge flags.
 export function readInput(input) {
   const keys = input.keys;
   let moveX = 0;
@@ -89,6 +92,9 @@ export function readInput(input) {
     restartPressed: input.edges.restart,
     startPressed: input.edges.start,
     mutePressed: input.edges.mute,
+    modePrevPressed: input.edges.modePrev,
+    modeNextPressed: input.edges.modeNext,
+    modePick: input.edges.modePick,
     interacted: input.interacted,
   };
   input.edges.swap = false;
@@ -98,10 +104,12 @@ export function readInput(input) {
   input.edges.restart = false;
   input.edges.start = false;
   input.edges.mute = false;
+  input.edges.modePrev = false;
+  input.edges.modeNext = false;
+  input.edges.modePick = -1;
   return frame;
 }
 
-// An idle frame for menus, tests and staged scenes.
 export function idleInput(aimX, aimY) {
   return {
     moveX: 0,
@@ -116,6 +124,9 @@ export function idleInput(aimX, aimY) {
     restartPressed: false,
     startPressed: false,
     mutePressed: false,
+    modePrevPressed: false,
+    modeNextPressed: false,
+    modePick: -1,
     interacted: false,
   };
 }

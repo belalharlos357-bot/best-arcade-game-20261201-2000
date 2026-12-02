@@ -1,19 +1,9 @@
-// POLARITY DRIFT rendering: the indigo ring arena, bold polarity sprites
-// (including elites, the lancer and three bosses), the HUD (score at the top,
-// wave and lives in the corners, chain multiplier, dash meter, power-up chips,
-// boss bar) and the title, pause and game-over screens with the feats list.
-// Everything is canvas-drawn; no images, no webfonts, so the screenshots are
-// the game exactly as it plays.
+// POLARITY DRIFT rendering: nine foe and five boss sprites, HUD chips for
+// chain/power-ups/events, mode-card title, 24-feat game-over checklist.
 
 import {
-  ARENA_HEIGHT,
-  ARENA_MARGIN,
-  ARENA_STYLE,
-  ARENA_WIDTH,
-  FEATS,
-  PLAYER_TUNING,
-  POLARITY_STYLE,
-  POWERUP_TUNING,
+  ARENA_HEIGHT, ARENA_MARGIN, ARENA_STYLE, ARENA_WIDTH, FEATS, MODES,
+  PLAYER_TUNING, POLARITY_STYLE, POWERUP_TUNING,
 } from './config.js';
 import { createRng, formatScore } from './random.js';
 import { SCREEN_OVER, SCREEN_PLAYING, SCREEN_TITLE, bossHealth, currentMultiplier } from './world.js';
@@ -36,6 +26,13 @@ function boldFont(size) {
   return '700 ' + size + 'px Arial, sans-serif';
 }
 
+function dot(ctx, x, y, r, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function drawText(ctx, text, x, y, font, color, align) {
   ctx.font = font;
   ctx.textAlign = align || 'center';
@@ -54,6 +51,7 @@ export function drawFrame(ctx, state, fx, view) {
   ctx.save();
   ctx.translate(offset.x, offset.y);
   drawArena(ctx, view.clock);
+  drawEventFx(ctx, state, view.clock);
   drawPickups(ctx, state, view.clock);
   drawHelixBeam(ctx, state, view.clock);
   drawEnemyBullets(ctx, state);
@@ -69,6 +67,13 @@ export function drawFrame(ctx, state, fx, view) {
   }
   if (state.hurtFlash > 0) drawHurtVignette(ctx, state.hurtFlash);
   if (state.screen === SCREEN_PLAYING && currentMultiplier(state) >= 9) drawChainGlow(ctx, view.clock);
+  if (state.screen === SCREEN_PLAYING && state.event && state.event.id === 'gold') {
+    const g = ctx.createRadialGradient(640, 360, 260, 640, 360, 780);
+    g.addColorStop(0, 'rgba(255,215,106,0)');
+    g.addColorStop(1, 'rgba(255,215,106,0.16)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+  }
 
   if (state.screen === SCREEN_PLAYING) {
     drawHud(ctx, state, view);
@@ -79,6 +84,37 @@ export function drawFrame(ctx, state, fx, view) {
     drawTitle(ctx, state, view);
   } else if (state.screen === SCREEN_OVER) {
     drawGameOver(ctx, state, view);
+  }
+}
+
+function drawEventFx(ctx, state, clock) {
+  const event = state.event;
+  if (!event || state.screen !== SCREEN_PLAYING) return;
+  if (event.id === 'storm') {
+    ctx.fillStyle = 'rgba(120,90,255,' + (0.05 + 0.03 * Math.sin(clock * 9)).toFixed(3) + ')';
+    ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+  } else if (event.id === 'ring') {
+    ctx.save();
+    ctx.strokeStyle = Math.sin(clock * 10) > 0 ? '#ff3b57' : '#ffd76a';
+    ctx.lineWidth = 4;
+    ctx.shadowColor = 'rgba(255,59,87,0.7)';
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.arc(ARENA_WIDTH / 2, ARENA_HEIGHT / 2, event.ringRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255,59,87,0.07)';
+    ctx.beginPath();
+    ctx.rect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+    ctx.arc(ARENA_WIDTH / 2, ARENA_HEIGHT / 2, event.ringRadius, 0, Math.PI * 2, true);
+    ctx.fill();
+    ctx.restore();
+  } else if (event.id === 'rain') {
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    for (let i = 0; i < 14; i++) {
+      const x = ((i * 173 + Math.floor(clock * 3) * 61) % 1200) + 40;
+      ctx.fillRect(x, ARENA_MARGIN + 2, 3, 10);
+    }
   }
 }
 
@@ -99,12 +135,8 @@ function drawArena(ctx, clock) {
   ctx.fillRect(-20, -20, ARENA_WIDTH + 40, ARENA_HEIGHT + 40);
 
   for (const star of STARS) {
-    const twinkle = 0.45 + 0.4 * Math.sin(clock * 1.7 + star.phase);
-    ctx.globalAlpha = twinkle;
-    ctx.fillStyle = ARENA_STYLE.star;
-    ctx.beginPath();
-    ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.globalAlpha = 0.45 + 0.4 * Math.sin(clock * 1.7 + star.phase);
+    dot(ctx, star.x, star.y, star.r, ARENA_STYLE.star);
   }
   ctx.globalAlpha = 1;
 
@@ -220,10 +252,7 @@ function drawEnemies(ctx, state, clock) {
       ctx.lineTo(-13 * scale, -12 * scale);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(1, 0, 3.6, 0, Math.PI * 2);
-      ctx.fill();
+      dot(ctx, 1, 0, 3.6, '#ffffff');
     } else if (enemy.kind === 'weaver') {
       ctx.translate(enemy.x, enemy.y);
       ctx.rotate(enemy.rotation);
@@ -233,10 +262,7 @@ function drawEnemies(ctx, state, clock) {
       ctx.fillStyle = style.bright;
       polygon(ctx, 0, 0, 10 * scale, 4, Math.PI / 4);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
-      ctx.fill();
+      dot(ctx, 0, 0, 3.2, '#ffffff');
     } else if (enemy.kind === 'orbiter') {
       ctx.translate(enemy.x, enemy.y);
       ctx.fillStyle = body;
@@ -248,10 +274,7 @@ function drawEnemies(ctx, state, clock) {
       ctx.beginPath();
       ctx.arc(0, 0, 10 * scale, enemy.rotation, enemy.rotation + Math.PI * 1.4);
       ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
-      ctx.fill();
+      dot(ctx, 0, 0, 3.8, '#ffffff');
       if (enemy.mode === 'telegraph') {
         ctx.restore();
         ctx.save();
@@ -273,12 +296,15 @@ function drawEnemies(ctx, state, clock) {
       ctx.fillStyle = style.deep;
       polygon(ctx, 0, 0, 15 * scale, 3, Math.PI / 6);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
-      ctx.fill();
+      dot(ctx, 0, 0, 3.8, '#ffffff');
     } else if (enemy.kind === 'lancer') {
       drawLancer(ctx, enemy, style, body, clock, scale);
+    } else if (enemy.kind === 'sniper') {
+      drawSniper(ctx, enemy, style, body, clock, scale);
+    } else if (enemy.kind === 'turret') {
+      drawTurret(ctx, enemy, style, body, clock, scale);
+    } else if (enemy.kind === 'mirror') {
+      drawMirror(ctx, enemy, style, body, clock, scale);
     } else if (enemy.kind === 'bulwark') {
       ctx.translate(enemy.x, enemy.y);
       ctx.rotate(enemy.rotation * 0.35);
@@ -294,7 +320,6 @@ function drawEnemies(ctx, state, clock) {
       ctx.fill();
       ctx.restore();
       ctx.save();
-      // The shield ring is the bulwark's whole lesson: only matching fire gets through.
       const flare = enemy.shieldFlare > 0 ? 1.35 : 1;
       ctx.strokeStyle = style.bright;
       ctx.lineWidth = 4 * flare;
@@ -314,12 +339,14 @@ function drawEnemies(ctx, state, clock) {
       drawHelixCore(ctx, enemy, style, body, clock);
     } else if (enemy.kind === 'maw') {
       drawMaw(ctx, enemy, style, body, clock);
+    } else if (enemy.kind === 'prism') {
+      drawPrism(ctx, enemy, style, body, clock);
+    } else if (enemy.kind === 'eclipse') {
+      drawEclipse(ctx, enemy, style, body, clock);
     }
     ctx.restore();
 
-    // Polarity ring: one glance tells the player which colour to be. Elites get
-    // a thicker ring and a gold crown tick so they read as priority targets.
-    if (!telegraphing && enemy.kind !== 'bulwark' && enemy.kind !== 'crown' && enemy.kind !== 'helixCore' && enemy.kind !== 'maw') {
+    if (!telegraphing && enemy.kind !== 'bulwark' && enemy.kind !== 'crown' && enemy.kind !== 'helixCore' && enemy.kind !== 'maw' && enemy.kind !== 'prism' && enemy.kind !== 'eclipse') {
       ctx.strokeStyle = enemy.elite ? '#ffd76a' : style.bright;
       ctx.lineWidth = enemy.elite ? 3.5 : 2;
       ctx.globalAlpha = 0.85;
@@ -365,10 +392,7 @@ function drawLancer(ctx, enemy, style, body, clock, scale) {
   ctx.lineTo(2 * scale, -3.4 * scale);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(-4 * scale, 0, 3.2, 0, Math.PI * 2);
-  ctx.fill();
+  dot(ctx, -4 * scale, 0, 3.2, '#ffffff');
   if (enemy.mode === 'windup') {
     ctx.restore();
     ctx.save();
@@ -380,6 +404,184 @@ function drawLancer(ctx, enemy, style, body, clock, scale) {
     ctx.lineTo(enemy.x + enemy.diveDirectionX * 280, enemy.y + enemy.diveDirectionY * 280);
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+}
+
+function drawSniper(ctx, enemy, style, body, clock, scale) {
+  const heading = enemy.mode === 'aim' ? enemy.aimAngle : Math.atan2(enemy.vy, enemy.vx) || 0;
+  ctx.translate(enemy.x, enemy.y);
+  ctx.rotate(heading);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(24 * scale, 0);
+  ctx.lineTo(-8 * scale, 6 * scale);
+  ctx.lineTo(-16 * scale, 11 * scale);
+  ctx.lineTo(-12 * scale, 0);
+  ctx.lineTo(-16 * scale, -11 * scale);
+  ctx.lineTo(-8 * scale, -6 * scale);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = style.bright;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(2 * scale, 0, 6 * scale, 0, Math.PI * 2);
+  ctx.stroke();
+  dot(ctx, 2 * scale, 0, 2.6, '#ffffff');
+  if (enemy.mode === 'aim') {
+    const charge = 1 - Math.max(0, enemy.modeTimer) / 1.05;
+    ctx.restore();
+    ctx.save();
+    ctx.strokeStyle = Math.sin(clock * 34) > 0 ? '#ff3b57' : style.bright;
+    ctx.lineWidth = 1.5 + charge * 2;
+    ctx.globalAlpha = 0.35 + charge * 0.6;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.moveTo(enemy.x, enemy.y);
+    ctx.lineTo(enemy.x + Math.cos(enemy.aimAngle) * 620, enemy.y + Math.sin(enemy.aimAngle) * 620);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#ff3b57';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(enemy.x + Math.cos(enemy.aimAngle) * 30, enemy.y + Math.sin(enemy.aimAngle) * 30, 4 + charge * 7, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function drawTurret(ctx, enemy, style, body, clock, scale) {
+  ctx.translate(enemy.x, enemy.y);
+  ctx.rotate(enemy.spiralAngle * 0.5);
+  ctx.fillStyle = body;
+  polygon(ctx, 0, 0, 24 * scale, 6, 0);
+  ctx.fill();
+  ctx.fillStyle = style.deep;
+  polygon(ctx, 0, 0, 15 * scale, 6, Math.PI / 6);
+  ctx.fill();
+  ctx.strokeStyle = style.bright;
+  ctx.lineWidth = 3;
+  for (const arm of [0, Math.PI]) {
+    const a = enemy.spiralAngle + arm;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 8, Math.sin(a) * 8);
+    ctx.lineTo(Math.cos(a) * 30 * scale, Math.sin(a) * 30 * scale);
+    ctx.stroke();
+  }
+  dot(ctx, 0, 0, 4, '#ffffff');
+  drawMiniHealthBar(ctx, enemy);
+  void clock;
+}
+
+function drawMirror(ctx, enemy, style, body, clock, scale) {
+  ctx.translate(enemy.x, enemy.y);
+  ctx.rotate(enemy.rotation * 0.8);
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = style.bright;
+  polygon(ctx, 7, 7, 19 * scale, 4, Math.PI / 4);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = body;
+  polygon(ctx, 0, 0, 19 * scale, 4, Math.PI / 4);
+  ctx.fill();
+  ctx.fillStyle = style.deep;
+  polygon(ctx, 0, 0, 10 * scale, 4, 0);
+  ctx.fill();
+  dot(ctx, 0, 0, 3.4, '#ffffff');
+  if (enemy.blinkTimer < 0.45) {
+    ctx.strokeStyle = Math.sin(clock * 30) > 0 ? '#ffffff' : style.bright;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 26 * scale, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function drawPrism(ctx, enemy, style, body, clock) {
+  const hpFraction = enemy.hp / enemy.maxHp;
+  ctx.translate(enemy.x, enemy.y);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 10;
+  for (let arm = 0; arm < 4; arm++) {
+    const a = enemy.crossAngle + (arm * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * 130, Math.sin(a) * 130);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.rotate(enemy.crossAngle);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(0, -60);
+  ctx.lineTo(38, 0);
+  ctx.lineTo(0, 60);
+  ctx.lineTo(-38, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = style.deep;
+  ctx.beginPath();
+  ctx.moveTo(0, -36);
+  ctx.lineTo(22, 0);
+  ctx.lineTo(0, 36);
+  ctx.lineTo(-22, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = hpFraction < 0.5 ? '#ff3b57' : style.bright;
+  ctx.beginPath();
+  ctx.arc(0, 0, 11 + Math.sin(clock * 6) * 2, 0, Math.PI * 2);
+  ctx.fill();
+  dot(ctx, 0, 0, 4.5, '#ffffff');
+  ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = style.bright;
+  ctx.lineWidth = 3;
+  ctx.shadowColor = style.glow;
+  ctx.shadowBlur = 14;
+  ctx.beginPath();
+  ctx.arc(enemy.x, enemy.y, 70, -enemy.crossAngle, -enemy.crossAngle + Math.PI * 1.3);
+  ctx.stroke();
+}
+
+function drawEclipse(ctx, enemy, style, body, clock) {
+  ctx.translate(enemy.x, enemy.y);
+  ctx.rotate(enemy.rotation * 0.5);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(0, 0, 58, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0a0d2b';
+  ctx.beginPath();
+  ctx.arc(10, -6, 46, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = style.bright;
+  ctx.beginPath();
+  ctx.arc(-22, 14, 8 + Math.sin(clock * 5) * 1.5, 0, Math.PI * 2);
+  ctx.fill();
+  dot(ctx, -22, 14, 3.4, '#ffffff');
+  ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = style.bright;
+  ctx.lineWidth = 3.5;
+  ctx.shadowColor = style.glow;
+  ctx.shadowBlur = 14;
+  ctx.beginPath();
+  ctx.arc(enemy.x, enemy.y, 68, enemy.rotation, enemy.rotation + Math.PI * 1.5);
+  ctx.stroke();
+  if (enemy.wallState === 'telegraph') {
+    ctx.strokeStyle = 'rgba(255,215,106,0.85)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([8, 7]);
+    ctx.beginPath();
+    ctx.arc(enemy.x, enemy.y, 92, enemy.gapAngle + 0.42, enemy.gapAngle + Math.PI * 2 - 0.42);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#52ffa8';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(enemy.x, enemy.y, 92, enemy.gapAngle - 0.42, enemy.gapAngle + 0.42);
+    ctx.stroke();
+    drawText(ctx, 'GAP', enemy.x + Math.cos(enemy.gapAngle) * 118, enemy.y + Math.sin(enemy.gapAngle) * 118, boldFont(14), '#52ffa8');
   }
 }
 
@@ -407,10 +609,7 @@ function drawCrown(ctx, enemy, style, body, clock) {
   ctx.beginPath();
   ctx.arc(0, 0, 12 + Math.sin(clock * 6) * 2, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(0, 0, 4.8, 0, Math.PI * 2);
-  ctx.fill();
+  dot(ctx, 0, 0, 4.8, '#ffffff');
   ctx.restore();
   ctx.save();
   ctx.strokeStyle = style.bright;
@@ -444,10 +643,7 @@ function drawHelixCore(ctx, enemy, style, body, clock) {
   ctx.beginPath();
   ctx.arc(0, 0, 9 + Math.sin(clock * 5) * 1.5, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(0, 0, 4, 0, Math.PI * 2);
-  ctx.fill();
+  dot(ctx, 0, 0, 4, '#ffffff');
   ctx.restore();
   ctx.save();
   ctx.strokeStyle = style.bright;
@@ -460,8 +656,6 @@ function drawHelixCore(ctx, enemy, style, body, clock) {
   drawMiniHealthBar(ctx, enemy);
 }
 
-// The Maw is drawn violet with a polarity ring in its current colour: the ring
-// is the instruction — be this colour, and watch it flip.
 function drawMaw(ctx, enemy, style, body, clock) {
   const playerAngle = Math.atan2(enemy.vy, enemy.vx) || 0;
   ctx.translate(enemy.x, enemy.y);
@@ -481,7 +675,6 @@ function drawMaw(ctx, enemy, style, body, clock) {
   ctx.lineTo(6, 0);
   ctx.closePath();
   ctx.fill();
-  // Teeth along the jaw.
   ctx.fillStyle = '#ffffff';
   for (let i = 0; i < 5; i++) {
     const a = -opening + (i / 4) * opening * 0.9;
@@ -557,7 +750,6 @@ function drawPlayer(ctx, state, clock) {
   ctx.translate(player.x - Math.cos(player.aimAngle) * player.recoil * 3, player.y - Math.sin(player.aimAngle) * player.recoil * 3);
   ctx.rotate(player.aimAngle);
 
-  // Engine flame.
   const flame = 13 + Math.sin(clock * 31) * 3 + (player.dashTimer > 0 ? 12 : 0);
   ctx.fillStyle = style.bright;
   ctx.beginPath();
@@ -581,10 +773,7 @@ function drawPlayer(ctx, state, clock) {
   ctx.lineTo(-9, -6.5);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(2, 0, 3.6, 0, Math.PI * 2);
-  ctx.fill();
+  dot(ctx, 2, 0, 3.6, '#ffffff');
 
   if (player.muzzleFlash > 0) {
     ctx.fillStyle = '#ffffff';
@@ -598,7 +787,6 @@ function drawPlayer(ctx, state, clock) {
   }
   ctx.restore();
 
-  // Polarity ring around the ship, mirroring the enemies' rings.
   ctx.strokeStyle = style.bright;
   ctx.lineWidth = 2.5;
   ctx.globalAlpha = blink ? 0.3 : 0.85;
@@ -607,15 +795,30 @@ function drawPlayer(ctx, state, clock) {
   ctx.stroke();
   ctx.globalAlpha = 1;
 
-  // AEGIS shield: a full white ring that says "one free hit".
-  if (state.powerups.aegis) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = 2;
-    ctx.shadowColor = 'rgba(255,255,255,0.7)';
+  if (state.powerups.phoenix > 0) {
+    ctx.strokeStyle = '#ff8a5c';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([7, 5]);
+    ctx.shadowColor = 'rgba(255,138,92,0.8)';
     ctx.shadowBlur = 10;
     ctx.beginPath();
-    ctx.arc(player.x, player.y, 29, 0, Math.PI * 2);
+    ctx.arc(player.x, player.y, 34, clock * 3, clock * 3 + Math.PI * 2);
     ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.shadowBlur = 0;
+    drawText(ctx, 'PHOENIX ×' + state.powerups.phoenix, player.x, player.y - 46, boldFont(12), '#ff8a5c');
+  }
+  if (state.powerups.chrono > 0) {
+    ctx.strokeStyle = 'rgba(155,231,255,0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, 44 + Math.sin(clock * 4) * 3, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  if (state.powerups.aegis) {
+    ctx.shadowColor = 'rgba(255,255,255,0.7)';
+    ctx.shadowBlur = 10;
+    ringStroke(ctx, player.x, player.y, 29, 'rgba(255,255,255,0.9)', 2);
     ctx.shadowBlur = 0;
   }
 }
@@ -654,17 +857,11 @@ function drawPlayerBullets(ctx, state) {
 function drawEnemyBullets(ctx, state) {
   for (const bullet of state.enemyBullets) {
     const style = POLARITY_STYLE[bullet.polarity];
-    ctx.fillStyle = style.main;
     ctx.shadowColor = style.glow;
     ctx.shadowBlur = 10;
-    ctx.beginPath();
-    ctx.arc(bullet.x, bullet.y, 7, 0, Math.PI * 2);
-    ctx.fill();
+    dot(ctx, bullet.x, bullet.y, 7, style.main);
     ctx.shadowBlur = 0;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(bullet.x, bullet.y, 2.8, 0, Math.PI * 2);
-    ctx.fill();
+    dot(ctx, bullet.x, bullet.y, 2.8, '#ffffff');
   }
 }
 
@@ -731,6 +928,48 @@ function drawPickups(ctx, state, clock) {
         ctx.beginPath();
         ctx.arc(0, 0, 3.4, 0, Math.PI * 2);
         ctx.fill();
+      } else if (kind === 'scatter') {
+        for (const a of [-0.5, 0, 0.5]) {
+          ctx.beginPath();
+          ctx.arc(Math.sin(a) * 9, -Math.cos(a) * 8, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.arc(0, 7, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (kind === 'chrono') {
+        ctx.beginPath();
+        ctx.arc(0, 0, 9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -6);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(4, 2);
+        ctx.stroke();
+      } else if (kind === 'arc') {
+        ctx.beginPath();
+        ctx.moveTo(3, -11);
+        ctx.lineTo(-5, 0);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(-3, 11);
+        ctx.lineTo(6, -2);
+        ctx.lineTo(1, -2);
+        ctx.closePath();
+        ctx.fill();
+      } else if (kind === 'phoenix') {
+        ctx.beginPath();
+        ctx.moveTo(0, -11);
+        ctx.lineTo(6, 3);
+        ctx.lineTo(3, 3);
+        ctx.lineTo(5, 10);
+        ctx.lineTo(0, 6);
+        ctx.lineTo(-5, 10);
+        ctx.lineTo(-3, 3);
+        ctx.lineTo(-6, 3);
+        ctx.closePath();
+        ctx.fill();
       } else {
         ctx.beginPath();
         ctx.arc(0, 0, 9, Math.PI * 0.15, Math.PI * 1.85);
@@ -746,10 +985,7 @@ function drawPickups(ctx, state, clock) {
       ctx.beginPath();
       ctx.arc(0, 0, 10, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, 4, 0, Math.PI * 2);
-      ctx.fill();
+      dot(ctx, 0, 0, 4, '#ffffff');
     }
     ctx.restore();
   }
@@ -790,11 +1026,9 @@ function drawHurtVignette(ctx, strength) {
 
 function drawHud(ctx, state, view) {
   const player = state.player;
-  // Score, top centre, big enough to read in a thumbnail.
   drawText(ctx, 'SCORE', 640, 30, boldFont(16), ARENA_STYLE.hudDim);
   drawText(ctx, formatScore(state.score), 640, 64, heavyFont(46), '#ffffff');
 
-  // Chain multiplier directly under the score, with its decay bar.
   const multiplier = currentMultiplier(state);
   if (state.chainCount > 0) {
     const pulse = multiplier >= 9 ? 1 + 0.06 * Math.sin(view.clock * 9) : 1;
@@ -806,14 +1040,17 @@ function drawHud(ctx, state, view) {
     ctx.fillRect(640 - width / 2, 118, width * Math.max(0, state.chainTimer / PLAYER_TUNING.chainWindow), 6);
   }
 
-  // Wave, top-left corner.
-  drawText(ctx, 'WAVE ' + state.wave, 44, 44, heavyFont(34), '#ffffff', 'left');
-  drawText(ctx, state.spawnQueue.length + state.enemies.length + ' HOSTILES', 44, 74, boldFont(15), ARENA_STYLE.hudDim, 'left');
+  const modeDef = MODES.find((m) => m.id === state.mode) || MODES[0];
+  drawText(ctx, state.mode === 'bossrush' ? 'BOSS #' + state.wave : 'WAVE ' + state.wave, 44, 44, heavyFont(34), '#ffffff', 'left');
+  drawText(ctx, modeDef.name + ' · ' + (state.spawnQueue.length + state.enemies.length) + ' HOSTILES', 44, 74, boldFont(15), ARENA_STYLE.hudDim, 'left');
   drawText(ctx, 'FEATS ' + state.featsEarned.length + '/' + FEATS.length, 44, 98, boldFont(15), ARENA_STYLE.gold, 'left');
+  if (state.mode === 'blitz') {
+    const secs = Math.max(0, Math.ceil(state.blitzTimer));
+    drawText(ctx, '⏱ ' + secs + 's', 44, 134, heavyFont(32), secs <= 10 ? '#ff3b57' : '#ffffff', 'left');
+  }
 
-  // Lives and bombs, top-right corner, as icons a thumbnail can count.
-  drawText(ctx, 'LIVES', 1236, 30, boldFont(14), ARENA_STYLE.hudDim, 'right');
-  for (let i = 0; i < state.lives; i++) {
+  drawText(ctx, state.mode === 'blitz' ? 'DEATH = −3s' : 'LIVES', 1236, 30, boldFont(14), ARENA_STYLE.hudDim, 'right');
+  for (let i = 0; i < (state.mode === 'blitz' ? 0 : state.lives); i++) {
     const x = 1218 - i * 30;
     ctx.save();
     ctx.translate(x, 56);
@@ -826,16 +1063,9 @@ function drawHud(ctx, state, view) {
   drawText(ctx, 'BOMBS', 1236, 92, boldFont(14), ARENA_STYLE.hudDim, 'right');
   for (let i = 0; i < state.bombs; i++) {
     const x = 1218 - i * 26;
-    ctx.fillStyle = ARENA_STYLE.bomb;
-    ctx.beginPath();
-    ctx.arc(x, 114, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(x, 114, 3.2, 0, Math.PI * 2);
-    ctx.fill();
+    dot(ctx, x, 114, 8, ARENA_STYLE.bomb);
+    dot(ctx, x, 114, 3.2, '#ffffff');
   }
-  // Life shards progress, four diamonds under the bombs.
   for (let i = 0; i < PLAYER_TUNING.shardsPerLife; i++) {
     const x = 1218 - i * 22;
     ctx.fillStyle = i < state.shards ? ARENA_STYLE.shard : 'rgba(255,255,255,0.18)';
@@ -843,21 +1073,28 @@ function drawHud(ctx, state, view) {
     ctx.fill();
   }
 
-  // Boss health bar under the score block.
+  if (state.event) {
+    const label = state.event.name + '  ' + Math.ceil(state.event.timer) + 's';
+    drawText(ctx, label, 640, 136, heavyFont(18), state.event.id === 'gold' ? ARENA_STYLE.gold : '#c9b8ff');
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(540, 148, 200, 5);
+    ctx.fillStyle = state.event.id === 'gold' ? ARENA_STYLE.gold : '#c9b8ff';
+    ctx.fillRect(540, 148, 200 * Math.max(0, state.event.timer / 12), 5);
+  }
   const boss = bossHealth(state);
   if (boss) {
     const width = 620;
-    drawText(ctx, boss.name, 640, 140, heavyFont(19), '#ff8fa3');
+    const by = state.event ? 176 : 140;
+    drawText(ctx, boss.name, 640, by, heavyFont(19), '#ff8fa3');
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(640 - width / 2 - 2, 150, width + 4, 16);
+    ctx.fillRect(640 - width / 2 - 2, by + 10, width + 4, 16);
     ctx.fillStyle = '#ff3b57';
-    ctx.fillRect(640 - width / 2, 152, width * boss.fraction, 12);
+    ctx.fillRect(640 - width / 2, by + 12, width * boss.fraction, 12);
     ctx.strokeStyle = 'rgba(255,255,255,0.5)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(640 - width / 2, 152, width, 12);
+    ctx.strokeRect(640 - width / 2, by + 12, width, 12);
   }
 
-  // Polarity chip and dash meter, bottom-left.
   const style = POLARITY_STYLE[player.polarity];
   ctx.fillStyle = style.main;
   roundedRect(ctx, 40, 648, 150, 34, 8);
@@ -872,12 +1109,12 @@ function drawHud(ctx, state, view) {
   ctx.fillStyle = dashReady ? '#ffffff' : style.bright;
   ctx.fillRect(92, 616, 110 * dashFraction, 10);
 
-  // Active power-up chips, bottom-right, each with its countdown bar.
   const active = [];
-  for (const kind of ['rapid', 'twin', 'magnet']) {
+  for (const kind of ['rapid', 'twin', 'magnet', 'scatter', 'chrono', 'arc']) {
     if (state.powerups[kind] > 0) active.push({ kind, fraction: state.powerups[kind] / POWERUP_TUNING[kind].seconds });
   }
   if (state.powerups.aegis) active.push({ kind: 'aegis', fraction: 1 });
+  if (state.powerups.phoenix > 0) active.push({ kind: 'phoenix', fraction: state.powerups.phoenix / 2 });
   active.forEach((entry, i) => {
     const tuning = POWERUP_TUNING[entry.kind];
     const x = 1240 - (active.length - i) * 118;
@@ -913,7 +1150,7 @@ function drawBanner(ctx, state) {
   const banner = state.banner;
   const alpha = Math.min(1, banner.timer / 0.5, (banner.total - banner.timer) / 0.25 + 0.2);
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  drawText(ctx, banner.title, 640, 300, heavyFont(banner.boss ? 56 : 66), banner.boss ? '#ff5b74' : '#ffffff');
+  drawText(ctx, banner.title, 640, 300, heavyFont(banner.boss ? 56 : 66), banner.boss ? '#ff5b74' : banner.event ? '#ffd76a' : '#ffffff');
   if (banner.subtitle) drawText(ctx, banner.subtitle, 640, 348, boldFont(21), ARENA_STYLE.gold);
   ctx.globalAlpha = 1;
 }
@@ -921,11 +1158,7 @@ function drawBanner(ctx, state) {
 function drawCrosshair(ctx, state, view) {
   if (!state.player.alive) return;
   const style = POLARITY_STYLE[state.player.polarity];
-  ctx.strokeStyle = style.bright;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(view.aimX, view.aimY, 11, 0, Math.PI * 2);
-  ctx.stroke();
+  ringStroke(ctx, view.aimX, view.aimY, 11, style.bright, 2);
   ctx.beginPath();
   ctx.moveTo(view.aimX - 17, view.aimY);
   ctx.lineTo(view.aimX - 5, view.aimY);
@@ -935,6 +1168,14 @@ function drawCrosshair(ctx, state, view) {
   ctx.lineTo(view.aimX, view.aimY - 5);
   ctx.moveTo(view.aimX, view.aimY + 5);
   ctx.lineTo(view.aimX, view.aimY + 17);
+  ctx.stroke();
+}
+
+function ringStroke(ctx, x, y, r, color, width) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.stroke();
 }
 
@@ -948,43 +1189,50 @@ function drawPause(ctx) {
 function drawTitle(ctx, state, view) {
   ctx.fillStyle = 'rgba(6,7,24,0.52)';
   ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
-
   const gradient = ctx.createLinearGradient(240, 0, 1040, 0);
   gradient.addColorStop(0, POLARITY_STYLE[0].main);
   gradient.addColorStop(0.5, '#ffffff');
   gradient.addColorStop(1, POLARITY_STYLE[1].main);
-  ctx.font = heavyFont(88);
+  ctx.font = heavyFont(84);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.shadowColor = 'rgba(0,0,0,0.7)';
   ctx.shadowBlur = 8;
   ctx.shadowOffsetY = 3;
   ctx.fillStyle = gradient;
-  ctx.fillText('POLARITY DRIFT', 640, 118);
+  ctx.fillText('POLARITY DRIFT', 640, 104);
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
-
-  drawText(ctx, 'SHOOT EVERY ENEMY WITH ITS OWN COLOUR', 640, 172, heavyFont(24), '#ffffff');
-  drawText(ctx, 'SPACE SWAPS YOUR POLARITY — GRAZE DANGER TO FEED THE CHAIN', 640, 202, boldFont(17), ARENA_STYLE.hudDim);
-
-  // Polarity legend with live glyphs.
-  drawLegendGlyph(ctx, 470, 258, 0, 'dart');
-  drawText(ctx, 'AMBER FOE', 470, 292, boldFont(15), POLARITY_STYLE[0].bright);
-  drawLegendGlyph(ctx, 810, 258, 1, 'weaver');
-  drawText(ctx, 'CYAN FOE', 810, 292, boldFont(15), POLARITY_STYLE[1].bright);
-  drawText(ctx, 'MATCHING FIRE DEALS DOUBLE — BULWARK SHIELDS BLOCK THE WRONG COLOUR', 640, 324, boldFont(15), '#e8ecff');
-
-  const leftControls = ['WASD / ARROWS — MOVE', 'MOUSE — AIM', 'HOLD CLICK / J — FIRE', 'SPACE / RIGHT-CLICK — SWAP'];
-  const rightControls = ['SHIFT — DASH (KILLS ON CONTACT)', 'E / B — POLARITY BOMB', 'P — PAUSE · M — MUTE', 'R — INSTANT RESTART'];
-  leftControls.forEach((line, i) => drawText(ctx, line, 430, 372 + i * 28, boldFont(16), '#dfe6ff'));
-  rightControls.forEach((line, i) => drawText(ctx, line, 870, 372 + i * 28, boldFont(16), '#dfe6ff'));
-
-  drawText(ctx, '6 ENEMY KINDS · ELITES · 3 BOSSES · 4 POWER-UPS · 12 FEATS', 640, 500, heavyFont(18), ARENA_STYLE.gold);
-  if (state.best > 0) drawText(ctx, 'BEST ' + formatScore(state.best), 640, 532, heavyFont(21), ARENA_STYLE.gold);
+  drawText(ctx, 'SHOOT EVERY ENEMY WITH ITS OWN COLOUR', 640, 156, heavyFont(23), '#ffffff');
+  drawText(ctx, 'SPACE SWAPS YOUR POLARITY — GRAZE DANGER TO FEED THE ×9 CHAIN', 640, 184, boldFont(16), ARENA_STYLE.hudDim);
+  drawLegendGlyph(ctx, 470, 232, 0, 'dart');
+  drawText(ctx, 'AMBER FOE', 470, 264, boldFont(14), POLARITY_STYLE[0].bright);
+  drawLegendGlyph(ctx, 810, 232, 1, 'weaver');
+  drawText(ctx, 'CYAN FOE', 810, 264, boldFont(14), POLARITY_STYLE[1].bright);
+  drawText(ctx, 'MATCHING FIRE DEALS DOUBLE — BULWARK SHIELDS BLOCK THE WRONG COLOUR', 640, 294, boldFont(14), '#e8ecff');
+  MODES.forEach((mode, i) => {
+    const x = 640 + (i - 1) * 310;
+    const selected = state.selectedMode === i;
+    ctx.fillStyle = selected ? 'rgba(255,215,106,0.16)' : 'rgba(10,13,43,0.75)';
+    roundedRect(ctx, x - 140, 318, 280, 92, 12);
+    ctx.fill();
+    ctx.strokeStyle = selected ? '#ffd76a' : 'rgba(160,170,255,0.4)';
+    ctx.lineWidth = selected ? 3 : 1.5;
+    ctx.stroke();
+    drawText(ctx, (i + 1) + ' · ' + mode.name, x, 344, heavyFont(21), selected ? '#ffd76a' : '#ffffff');
+    drawText(ctx, mode.tag, x, 372, boldFont(12), ARENA_STYLE.hudDim);
+    const best = state.modeBests[mode.id] || 0;
+    drawText(ctx, best > 0 ? 'BEST ' + formatScore(best) : 'NO BEST YET', x, 394, boldFont(12), selected ? '#ffe9a8' : 'rgba(200,208,255,0.55)');
+  });
+  const leftControls = ['WASD / ARROWS — MOVE', 'MOUSE — AIM · CLICK — FIRE', 'SPACE / RIGHT-CLICK — SWAP'];
+  const rightControls = ['SHIFT — DASH (KILLS ON CONTACT)', 'E / B — POLARITY BOMB', 'P — PAUSE · M — MUTE · R — RESTART'];
+  leftControls.forEach((line, i) => drawText(ctx, line, 430, 440 + i * 26, boldFont(15), '#dfe6ff'));
+  rightControls.forEach((line, i) => drawText(ctx, line, 870, 440 + i * 26, boldFont(15), '#dfe6ff'));
+  drawText(ctx, '9 ENEMY KINDS · 5 BOSSES · 8 POWER-UPS · 24 FEATS · 4 ARENA EVENTS · 3 MODES', 640, 532, heavyFont(18), ARENA_STYLE.gold);
   if (Math.sin(view.clock * 3.4) > -0.25) {
-    drawText(ctx, 'CLICK OR PRESS ENTER TO PLAY', 640, 580, heavyFont(28), '#ffffff');
+    drawText(ctx, '◀ ▶ PICK MODE · CLICK OR PRESS ENTER TO PLAY', 640, 574, heavyFont(26), '#ffffff');
   }
-  drawText(ctx, 'EVERY 5TH WAVE A BOSS: THE CROWN · THE TWIN HELIX · THE VIOLET MAW', 640, 628, boldFont(15), ARENA_STYLE.hudDim);
+  drawText(ctx, 'BOSSES: CROWN · TWIN HELIX · VIOLET MAW · PRISM WARDEN · ECLIPSE ENGINE', 640, 622, boldFont(14), ARENA_STYLE.hudDim);
 }
 
 function drawLegendGlyph(ctx, x, y, polarity, kind) {
@@ -1010,64 +1258,48 @@ function drawLegendGlyph(ctx, x, y, polarity, kind) {
     ctx.fill();
   }
   ctx.restore();
-  ctx.strokeStyle = style.bright;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(x, y, 27, 0, Math.PI * 2);
-  ctx.stroke();
+  ringStroke(ctx, x, y, 27, style.bright, 2);
 }
 
 function drawGameOver(ctx, state, view) {
-  ctx.fillStyle = 'rgba(8,4,20,0.78)';
+  ctx.fillStyle = 'rgba(8,4,20,0.8)';
   ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
-  drawText(ctx, 'GAME OVER', 640, 96, heavyFont(76), '#ff5b74');
-  drawText(ctx, 'FINAL SCORE', 640, 164, boldFont(19), ARENA_STYLE.hudDim);
-  drawText(ctx, formatScore(state.finalScore), 640, 216, heavyFont(70), ARENA_STYLE.gold);
-  if (state.finalScore >= state.best && state.finalScore > 0) {
-    drawText(ctx, 'NEW BEST!', 640, 264, heavyFont(21), '#52ffa8');
-  } else {
-    drawText(ctx, 'BEST ' + formatScore(state.best), 640, 264, boldFont(18), ARENA_STYLE.hudDim);
-  }
-
-  const stats = [
-    ['WAVE REACHED', String(state.wave)],
-    ['KILLS', String(state.kills)],
-    ['GRAZES', String(state.grazes)],
-    ['MAX CHAIN', '×' + state.maxMultiplier],
-  ];
+  const modeDef = MODES.find((m) => m.id === state.mode) || MODES[0];
+  drawText(ctx, state.mode === 'blitz' ? "TIME'S UP" : 'GAME OVER', 640, 62, heavyFont(64), '#ff5b74');
+  drawText(ctx, modeDef.name + ' — FINAL SCORE', 640, 112, boldFont(17), ARENA_STYLE.hudDim);
+  drawText(ctx, formatScore(state.finalScore), 640, 152, heavyFont(62), ARENA_STYLE.gold);
+  drawText(ctx, state.finalScore >= state.best && state.finalScore > 0 ? 'NEW ' + modeDef.name + ' BEST!' : modeDef.name + ' BEST ' + formatScore(state.best), 640, 192, heavyFont(18), state.finalScore >= state.best && state.finalScore > 0 ? '#52ffa8' : ARENA_STYLE.hudDim);
+  const stats = state.mode === 'bossrush'
+    ? [['BOSSES DOWN', String(state.bossesDown)], ['KILLS', String(state.kills)], ['MAX CHAIN', '×' + state.maxMultiplier], ['TIME', Math.floor(state.runTime) + 's']]
+    : state.mode === 'blitz'
+      ? [['KILLS / 60s', String(state.kills)], ['GRAZES', String(state.grazes)], ['MAX CHAIN', '×' + state.maxMultiplier], ['WAVE', String(state.wave)]]
+      : [['WAVE REACHED', String(state.wave)], ['KILLS', String(state.kills)], ['GRAZES', String(state.grazes)], ['MAX CHAIN', '×' + state.maxMultiplier]];
   stats.forEach((pair, i) => {
     const x = 340 + i * 200;
     ctx.fillStyle = 'rgba(255,255,255,0.07)';
-    roundedRect(ctx, x - 86, 296, 172, 88, 10);
+    roundedRect(ctx, x - 86, 214, 172, 76, 10);
     ctx.fill();
     ctx.strokeStyle = 'rgba(160,170,255,0.35)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    drawText(ctx, pair[1], x, 328, heavyFont(33), '#ffffff');
-    drawText(ctx, pair[0], x, 360, boldFont(13), ARENA_STYLE.hudDim);
+    drawText(ctx, pair[1], x, 242, heavyFont(30), '#ffffff');
+    drawText(ctx, pair[0], x, 270, boldFont(12), ARENA_STYLE.hudDim);
   });
-
-  // Feats earned this run: the checklist that turns one more run into a goal.
-  drawText(ctx, 'FEATS ' + state.featsEarned.length + '/' + FEATS.length, 640, 412, heavyFont(20), ARENA_STYLE.gold);
-  const earned = FEATS.filter((feat) => state.featsEarned.includes(feat.id));
-  if (earned.length === 0) {
-    drawText(ctx, 'NO FEATS YET — FIRST BLOOD IS ONE KILL AWAY', 640, 442, boldFont(14), ARENA_STYLE.hudDim);
-  } else {
-    const perColumn = Math.ceil(earned.length / 3);
-    earned.forEach((feat, i) => {
-      const column = Math.floor(i / perColumn);
-      const row = i % perColumn;
-      const x = 360 + column * 280;
-      const y = 442 + row * 24;
-      drawText(ctx, '★ ' + feat.name, x, y, boldFont(14), '#ffe9a8');
-    });
-  }
-
+  drawText(ctx, 'FEATS ' + state.featsEarned.length + '/' + FEATS.length, 640, 316, heavyFont(19), ARENA_STYLE.gold);
+  FEATS.forEach((feat, i) => {
+    const earned = state.featsEarned.includes(feat.id);
+    const column = Math.floor(i / 8);
+    const row = i % 8;
+    const x = 300 + column * 340;
+    const y = 346 + row * 23;
+    drawText(ctx, (earned ? '★ ' : '☆ ') + feat.name, x, y, boldFont(13), earned ? '#ffe9a8' : 'rgba(200,208,255,0.45)', 'left');
+  });
   if (state.lastDeathCause) {
-    drawText(ctx, 'LAST HULL LOSS — ' + state.lastDeathCause, 640, 566, heavyFont(20), '#ff8fa3');
+    drawText(ctx, 'LAST HULL LOSS — ' + state.lastDeathCause, 640, 548, heavyFont(18), '#ff8fa3');
   }
   if (Math.sin(view.clock * 3.4) > -0.25) {
-    drawText(ctx, 'PRESS R TO RETRY', 640, 606, heavyFont(28), '#ffffff');
+    drawText(ctx, 'PRESS R TO RETRY ' + modeDef.name, 640, 586, heavyFont(26), '#ffffff');
   }
-  drawText(ctx, 'MATCH THE COLOUR · GRAZE FOR THE CHAIN · DASH THROUGH TO KILL', 640, 646, boldFont(14), ARENA_STYLE.hudDim);
+  drawText(ctx, 'ESC — MODE SELECT · MATCH THE COLOUR · GRAZE FOR THE CHAIN · DASH THROUGH TO KILL', 640, 622, boldFont(13), ARENA_STYLE.hudDim);
+  void view;
 }

@@ -1,29 +1,19 @@
-// POLARITY DRIFT screenshot scenes. Each scene drives the real simulation forward
-// with scripted inputs until it reaches a photogenic, honest moment — a dense
-// wave-8 swap moment for the cover, the title over its live drift, the Twin
-// Helix boss with its beam and a ×9 graze, and a real game over with feats
-// earned by playing well first and badly at the end. Same seed, same frame.
+// POLARITY DRIFT screenshot scenes: scripted inputs drive the real sim to
+// honest peak moments (Prism cover, mode title, Eclipse wall, game over).
 
-import { ARENA_HEIGHT, ARENA_WIDTH, POLARITY_AMBER, POLARITY_CYAN } from './config.js';
+import { ARENA_HEIGHT, ARENA_WIDTH, FEATS, POLARITY_AMBER, POLARITY_CYAN } from './config.js';
 import { bossForWave } from './enemies.js';
 import { applyEvent, createEffects, emitEngineTrail, updateEffects } from './effects.js';
 import { idleInput } from './input.js';
 import {
-  SCREEN_OVER,
-  createWorld,
-  spawnBoss,
-  spawnEnemyAt,
-  spawnEnemyBulletAt,
-  startRun,
-  stepWorld,
+  SCREEN_OVER, createWorld, spawnBoss, spawnEnemyAt, spawnEnemyBulletAt, startEvent, startRun, stepWorld,
 } from './world.js';
 
 const STEP = 1 / 60;
 
 function runSteps(state, fx, steps, inputFor) {
   for (let i = 0; i < steps; i++) {
-    const input = inputFor(i, state);
-    stepWorld(state, input, STEP);
+    stepWorld(state, inputFor(i, state), STEP);
     for (const event of state.events) applyEvent(fx, event);
     emitEngineTrail(fx, state.player);
     updateEffects(fx, STEP);
@@ -31,19 +21,21 @@ function runSteps(state, fx, steps, inputFor) {
   }
 }
 
-// A simple pilot used by the staged scenes: aim at the nearest foe, swap to its
-// colour, keep a respectful distance, and fire the whole time.
-function pilotInput(state, aggression) {
+function shielded(inputFor) {
+  return (i, s) => {
+    s.player.invulnerableTimer = 1;
+    return inputFor(i, s);
+  };
+}
+
+function pilotInput(state) {
   const player = state.player;
   let nearest = null;
   let nearestDist = Infinity;
   for (const enemy of state.enemies) {
     if (enemy.spawnTimer > 0) continue;
     const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
-    if (dist < nearestDist) {
-      nearestDist = dist;
-      nearest = enemy;
-    }
+    if (dist < nearestDist) { nearestDist = dist; nearest = enemy; }
   }
   const input = idleInput(player.x, player.y - 200);
   if (!nearest) return input;
@@ -53,260 +45,198 @@ function pilotInput(state, aggression) {
   if (player.polarity !== nearest.polarity) input.swapPressed = true;
   const away = Math.atan2(player.y - nearest.y, player.x - nearest.x);
   const strafe = Math.sin(state.time * 1.7) * 0.8;
-  const keepAway = nearestDist < 210 ? 1 : aggression;
-  input.moveX = Math.cos(away + strafe) * keepAway;
-  input.moveY = Math.sin(away + strafe) * keepAway;
+  const keep = nearestDist < 215 ? 1 : 0.35;
+  input.moveX = Math.cos(away + strafe) * keep;
+  input.moveY = Math.sin(away + strafe) * keep;
   for (const bullet of state.enemyBullets) {
     const dist = Math.hypot(bullet.x - player.x, bullet.y - player.y);
-    if (dist < 70 && player.dashCooldown <= 0) input.dashPressed = true;
+    if (dist < 120) {
+      const flee = Math.atan2(player.y - bullet.y, player.x - bullet.x);
+      input.moveX += Math.cos(flee) * 1.3;
+      input.moveY += Math.sin(flee) * 1.3;
+      if (dist < 55 && player.dashCooldown <= 0) input.dashPressed = true;
+    }
   }
+  if (state.event && state.event.id === 'ring') {
+    const toCentre = Math.atan2(360 - player.y, 640 - player.x);
+    if (Math.hypot(player.x - 640, player.y - 360) > state.event.ringRadius * 0.5) {
+      input.moveX += Math.cos(toCentre) * 1.4;
+      input.moveY += Math.sin(toCentre) * 1.4;
+    }
+  }
+  const len = Math.hypot(input.moveX, input.moveY) || 1;
+  input.moveX /= len;
+  input.moveY /= len;
   return input;
+}
+
+function place(state, list) {
+  for (const [kind, polarity, x, y, elite] of list) {
+    const enemy = spawnEnemyAt(state, kind, polarity, x, y, elite);
+    enemy.spawnTimer = 0;
+    if (kind !== 'prism' && kind !== 'eclipse') { enemy.hp = Math.max(enemy.hp, 11); enemy.maxHp = enemy.hp; }
+  }
 }
 
 function stageCover(seed) {
   const state = createWorld(seed);
   const fx = createEffects(seed);
-  startRun(state);
-  // Jump straight to a dense wave 8 and dress the arena by hand: a shielded
-  // bulwark under matching fire, two gold-crowned elites, a lancer mid-windup,
-  // a splitter about to burst, both colours everywhere. The pilot flies with
-  // respawn invulnerability refreshed each step so the staged moment is peak
-  // action, not a death scene.
-  state.wave = 8;
+  startRun(state, 'endless');
+  state.wave = 20;
   state.spawnQueue = [];
   state.enemies = [];
-  state.score = 86400;
-  state.kills = 132;
-  state.grazes = 52;
-  state.perfectSwaps = 5;
-  state.lives = 3;
-  state.bombs = 2;
-  state.shards = 3;
-  state.featsEarned = ['firstBlood', 'chain5', 'chain9', 'flawless', 'breaker', 'grazeMaster', 'centurion', 'perfectSwap'];
-  state.powerups = { rapid: 5.2, twin: 6.8, magnet: 0, aegis: true };
-  state.player.x = 600;
-  state.player.y = 430;
-  state.player.polarity = POLARITY_AMBER;
+  state.score = 312400; state.kills = 486; state.grazes = 141;
+  state.perfectSwaps = 17; state.swaps = 88; state.lives = 3; state.bombs = 3; state.shards = 2;
+  state.featsEarned = FEATS.slice(0, 11).map((f) => f.id);
+  state.powerups = { rapid: 4.5, twin: 0, magnet: 0, aegis: false, scatter: 6.2, chrono: 0, arc: 5.4, phoenix: 1 };
+  state.player.x = 590;
+  state.player.y = 525;
+  state.player.polarity = POLARITY_CYAN;
+  spawnBoss(state, bossForWave(20, 'endless'), 20);
+  const prism = state.boss.entity;
+  prism.hp = Math.round(prism.maxHp * 0.42);
+  prism.x = 830;
+  prism.y = 215;
+  place(state, [
+    ['sniper', POLARITY_AMBER, 210, 180, false], ['turret', POLARITY_CYAN, 1085, 330, false],
+    ['mirror', POLARITY_AMBER, 330, 560, false], ['bulwark', POLARITY_CYAN, 1015, 585, false],
+    ['weaver', POLARITY_AMBER, 180, 380, true], ['lancer', POLARITY_CYAN, 1140, 150, false],
+    ['dart', POLARITY_AMBER, 420, 130, false], ['dart', POLARITY_CYAN, 700, 620, false],
+    ['orbiter', POLARITY_AMBER, 1050, 640, false], ['splitter', POLARITY_CYAN, 250, 640, false],
+    ['weaver', POLARITY_CYAN, 560, 110, false], ['dart', POLARITY_AMBER, 930, 640, false],
+  ]);
+  const sniper = state.enemies.find((e) => e.kind === 'sniper');
+  sniper.mode = 'aim';
+  sniper.modeTimer = 0.55;
+  sniper.aimAngle = Math.atan2(state.player.y - sniper.y, state.player.x - sniper.x);
+  state.pickups.push({ id: 9001, kind: 'power:chrono', x: 470, y: 585, vx: 0, vy: 0, age: 1 });
+  state.pickups.push({ id: 9002, kind: 'core', x: 760, y: 545, vx: 0, vy: 0, age: 1 });
+  startEvent(state, 'storm');
   state.banner = null;
-
-  const bulwark = spawnEnemyAt(state, 'bulwark', POLARITY_AMBER, 920, 255);
-  bulwark.spawnTimer = 0;
-  const splitter = spawnEnemyAt(state, 'splitter', POLARITY_CYAN, 400, 185);
-  splitter.spawnTimer = 0;
-  splitter.hp = 1;
-  const lancer = spawnEnemyAt(state, 'lancer', POLARITY_CYAN, 265, 475);
-  lancer.spawnTimer = 0;
-  lancer.mode = 'windup';
-  lancer.modeTimer = 0.5;
-  const placements = [
-    ['weaver', POLARITY_CYAN, 330, 215, true], ['orbiter', POLARITY_AMBER, 1015, 515, true],
-    ['dart', POLARITY_CYAN, 300, 500, false], ['dart', POLARITY_AMBER, 1030, 460, false],
-    ['weaver', POLARITY_AMBER, 560, 140, false], ['weaver', POLARITY_CYAN, 1120, 140, false],
-    ['orbiter', POLARITY_AMBER, 205, 320, false], ['orbiter', POLARITY_CYAN, 990, 610, false],
-    ['dart', POLARITY_AMBER, 740, 120, false], ['dart', POLARITY_CYAN, 470, 615, false],
-    ['weaver', POLARITY_AMBER, 810, 620, false], ['splitter', POLARITY_AMBER, 1150, 320, false],
-    ['dart', POLARITY_CYAN, 150, 150, false], ['weaver', POLARITY_CYAN, 1185, 565, false],
-    ['dart', POLARITY_AMBER, 170, 600, false], ['lancer', POLARITY_AMBER, 1090, 640, false],
-  ];
-  for (const [kind, polarity, x, y, elite] of placements) {
-    const enemy = spawnEnemyAt(state, kind, polarity, x, y, elite);
-    enemy.spawnTimer = 0;
-  }
-  // Enemy bullets already in flight so the frame reads as combat, not a parade.
-  spawnEnemyBulletAt(state, 905, 265, -160, 120, POLARITY_AMBER, 'bulwark');
-  spawnEnemyBulletAt(state, 920, 245, -180, 90, POLARITY_AMBER, 'bulwark');
-  spawnEnemyBulletAt(state, 935, 285, -140, 150, POLARITY_AMBER, 'bulwark');
-  spawnEnemyBulletAt(state, 700, 300, -60, 140, POLARITY_CYAN, 'weaver');
-  spawnEnemyBulletAt(state, 480, 350, 120, 90, POLARITY_AMBER, 'weaver');
-  // Pickups waiting on the floor: a magnet power-up to chase and a core.
-  state.pickups.push({ id: 9001, kind: 'power:magnet', x: 520, y: 555, vx: 0, vy: 0, age: 1 });
-  state.pickups.push({ id: 9002, kind: 'core', x: 805, y: 545, vx: 0, vy: 0, age: 1 });
-
-  const shielded = (inputFor) => (i, s) => {
-    s.player.invulnerableTimer = 1;
-    return inputFor(i, s);
-  };
-
-  // Phase A: matching amber twin fire chews into the bulwark's hull.
+  state.event.timer = 8.4;
+  runSteps(state, fx, 70, shielded(() => pilotInput(state)));
   runSteps(state, fx, 26, shielded(() => {
-    const input = idleInput(bulwark.x, bulwark.y);
-    input.firing = true;
-    input.moveX = -0.2;
-    input.moveY = 0.3;
+    const input = idleInput(prism.x, prism.y);
+    input.moveX = 0.2;
+    input.moveY = -0.1;
     return input;
   }));
-  // Phase B: swap to cyan and burst the splitter into its three darts.
-  const liveSplitter = state.enemies.find((enemy) => enemy.kind === 'splitter' && enemy.hp <= 1);
-  if (liveSplitter) {
-    runSteps(state, fx, 20, shielded(() => {
-      const input = idleInput(liveSplitter.x, liveSplitter.y);
-      input.firing = true;
-      if (state.player.polarity !== POLARITY_CYAN) input.swapPressed = true;
-      input.moveX = 0.15;
-      input.moveY = -0.2;
-      return input;
-    }));
+  const liveSniper = state.enemies.find((e) => e.kind === 'sniper');
+  if (liveSniper) {
+    liveSniper.x = 225;
+    liveSniper.y = 315;
+    liveSniper.mode = 'aim';
+    liveSniper.modeTimer = 0.6;
+    liveSniper.aimAngle = Math.atan2(state.player.y - liveSniper.y, state.player.x - liveSniper.x);
   }
-  // A quiet beat: guns down, drift through traffic while the burst's callouts
-  // fade, so the final frame carries one clean story instead of a label stack.
-  runSteps(state, fx, 12, shielded(() => {
-    const input = idleInput(bulwark.x, bulwark.y);
-    input.moveX = 0.3;
-    input.moveY = -0.15;
-    return input;
-  }));
-  // Phase C: the money moment — swap back to amber (ring + SWAP! on screen),
-  // dash toward the bulwark through traffic, graze bullets skimming the hull,
-  // ×9 chain burning, guns hot for the final frame.
   state.chainCount = 24;
   state.chainTimer = 3.9;
   state.maxMultiplier = 9;
   state.chainMilestone = 9;
   const player = state.player;
-  spawnEnemyBulletAt(state, player.x - 46, player.y - 32, 95, 62, POLARITY_CYAN, 'weaver');
-  spawnEnemyBulletAt(state, player.x + 42, player.y - 40, -75, 85, POLARITY_AMBER, 'bulwark');
-  spawnEnemyBulletAt(state, player.x - 30, player.y + 44, 80, -70, POLARITY_CYAN, 'orbiter');
-  runSteps(state, fx, 12, shielded((i) => {
-    const input = idleInput(bulwark.x, bulwark.y);
+  spawnEnemyBulletAt(state, player.x - 48, player.y - 30, 95, 62, POLARITY_AMBER, 'prism');
+  spawnEnemyBulletAt(state, player.x + 44, player.y - 42, -75, 85, POLARITY_CYAN, 'turret');
+  spawnEnemyBulletAt(state, player.x - 28, player.y + 46, 80, -70, POLARITY_AMBER, 'sniper');
+  runSteps(state, fx, 9, shielded((i) => {
+    const input = idleInput(prism.x, prism.y);
     input.firing = true;
-    if (i === 2 && state.player.polarity !== POLARITY_AMBER) input.swapPressed = true;
-    input.moveX = 0.55;
-    input.moveY = -0.45;
-    if (i === 5) input.dashPressed = true;
+    if (i === 4) input.swapPressed = true;
+    input.moveX = 0.45;
+    input.moveY = 0.2;
+    if (i === 7) input.dashPressed = true;
     return input;
   }));
   state.player.invulnerableTimer = 0;
   state.chainTimer = Math.max(state.chainTimer, 3.2);
-  state.powerups.rapid = Math.max(state.powerups.rapid, 4.6);
-  state.powerups.twin = Math.max(state.powerups.twin, 5.4);
-  return { state, fx, aimX: bulwark.x, aimY: bulwark.y, clock: 12.4 };
+  if (state.event) state.event.timer = Math.max(state.event.timer, 7.5);
+  return { state, fx, aimX: prism.x, aimY: prism.y, clock: 12.4 };
 }
 
 function stageTitle(seed) {
   const state = createWorld(seed);
   const fx = createEffects(seed);
-  state.best = 142800;
+  state.selectedMode = 1;
+  state.modeBests = { endless: 486200, bossrush: 312800, blitz: 198400 };
   runSteps(state, fx, 150, () => idleInput());
   return { state, fx, aimX: 640, aimY: 300, clock: 4.2 };
 }
 
-function stageGraze(seed) {
+function stageEclipse(seed) {
   const state = createWorld(seed);
   const fx = createEffects(seed);
-  startRun(state);
-  state.wave = 10;
+  startRun(state, 'endless');
+  state.wave = 25;
   state.spawnQueue = [];
   state.enemies = [];
-  state.score = 142800;
-  state.kills = 226;
-  state.grazes = 93;
-  state.chainCount = 24;
-  state.chainTimer = 3.7;
-  state.maxMultiplier = 9;
-  state.chainMilestone = 9;
-  state.lives = 2;
-  state.bombs = 3;
-  state.shards = 2;
-  state.featsEarned = ['firstBlood', 'chain5', 'chain9', 'flawless', 'breaker', 'bossDown'];
-  state.powerups = { rapid: 4.2, twin: 0, magnet: 0, aegis: true };
-  state.player.x = 560;
-  state.player.y = 520;
-  state.player.polarity = POLARITY_CYAN;
+  state.score = 428600; state.kills = 612; state.grazes = 178;
+  state.chainCount = 24; state.chainTimer = 3.7; state.maxMultiplier = 9; state.chainMilestone = 9;
+  state.lives = 2; state.bombs = 2; state.shards = 3;
+  state.featsEarned = FEATS.slice(0, 13).map((f) => f.id);
+  state.powerups = { rapid: 0, twin: 5.1, magnet: 3.2, aegis: true, scatter: 0, chrono: 3.8, arc: 0, phoenix: 0 };
+  state.player.x = 640;
+  state.player.y = 525;
+  state.player.polarity = POLARITY_AMBER;
+  spawnBoss(state, bossForWave(25, 'endless'), 25);
+  const eclipse = state.boss.entity;
+  eclipse.hp = Math.round(eclipse.maxHp * 0.55);
+  eclipse.x = 640;
+  eclipse.y = 255;
+  place(state, [
+    ['dart', POLARITY_CYAN, 300, 300, false], ['dart', POLARITY_AMBER, 980, 300, false],
+    ['weaver', POLARITY_CYAN, 220, 520, false], ['sniper', POLARITY_AMBER, 1060, 520, false],
+    ['mirror', POLARITY_CYAN, 640, 640, false], ['turret', POLARITY_AMBER, 350, 150, false],
+    ['lancer', POLARITY_CYAN, 930, 150, false], ['orbiter', POLARITY_AMBER, 480, 620, false],
+    ['weaver', POLARITY_AMBER, 830, 620, false],
+  ]);
+  startEvent(state, 'ring');
   state.banner = null;
-
-  spawnBoss(state, bossForWave(10), 10);
-  const escorts = [
-    ['dart', POLARITY_AMBER, 270, 280], ['dart', POLARITY_CYAN, 1010, 280],
-    ['weaver', POLARITY_AMBER, 175, 530], ['weaver', POLARITY_CYAN, 1105, 530],
-    ['lancer', POLARITY_AMBER, 640, 640],
-  ];
-  for (const [kind, polarity, x, y] of escorts) {
-    const enemy = spawnEnemyAt(state, kind, polarity, x, y);
-    enemy.spawnTimer = 0;
-    enemy.hp = 8;
-    enemy.maxHp = 8;
-  }
-
-  // Let the helix spin up its spiral streams, then thread the player under the
-  // beam so the beam graze, the merged graze counter and the ×9 chain share
-  // the frame with the boss bar. The pilot flies shielded so the staged
-  // moment cannot end in a death.
-  const shielded = (inputFor) => (i, s) => {
-    s.player.invulnerableTimer = 1;
-    return inputFor(i, s);
-  };
-  runSteps(state, fx, 165, shielded((i, s) => {
-    if (i === 150) {
-      const extra1 = spawnEnemyAt(s, 'weaver', POLARITY_AMBER, 240, 360);
-      extra1.spawnTimer = 0;
-      extra1.hp = 8;
-      extra1.maxHp = 8;
-      const extra2 = spawnEnemyAt(s, 'dart', POLARITY_CYAN, 1040, 360);
-      extra2.spawnTimer = 0;
-      extra2.hp = 8;
-      extra2.maxHp = 8;
-    }
-    const boss = s.boss;
-    const core = boss && boss.cores ? boss.cores[1] : null;
-    const input = idleInput(core ? core.x : 640, core ? core.y : 210);
-    // Fire in bursts so the spiral streams accumulate and the escorts live.
-    input.firing = i % 50 < 35;
-    input.moveX = i < 60 ? 0.45 : -0.3;
-    input.moveY = i < 60 ? -0.55 : 0.05;
+  state.event.ringRadius = 330;
+  state.event.timer = 6.8;
+  runSteps(state, fx, 120, shielded((i, s) => {
+    const input = idleInput(eclipse.x, eclipse.y);
+    input.firing = i % 50 < 26;
+    if (s.player.polarity !== eclipse.polarity) input.swapPressed = true;
+    input.moveX = i < 70 ? 0.4 : -0.35;
+    input.moveY = i < 70 ? -0.3 : 0.15;
     return input;
   }));
-  // Top up the moment: a fan of bullets skimming the hull so the merged graze
-  // counter is live in the final frame.
+  eclipse.wallState = 'telegraph';
+  eclipse.wallTimer = 0.7;
+  eclipse.gapAngle = Math.atan2(state.player.y - eclipse.y, state.player.x - eclipse.x);
   const player = state.player;
-  for (let i = 0; i < 5; i++) {
-    const angle = -Math.PI / 2 + (i - 2) * 0.55;
-    spawnEnemyBulletAt(
-      state,
-      player.x + Math.cos(angle) * 60,
-      player.y + Math.sin(angle) * 60,
-      Math.cos(angle + 2.6) * 115,
-      Math.sin(angle + 2.6) * 115,
-      i % 2 === 0 ? POLARITY_AMBER : POLARITY_CYAN,
-      'helixCore',
-    );
+  for (let i = 0; i < 4; i++) {
+    const angle = -Math.PI / 2 + (i - 1.5) * 0.6;
+    spawnEnemyBulletAt(state, player.x + Math.cos(angle) * 58, player.y + Math.sin(angle) * 58, Math.cos(angle + 2.6) * 110, Math.sin(angle + 2.6) * 110, i % 2 === 0 ? POLARITY_AMBER : POLARITY_CYAN, 'eclipse');
   }
-  runSteps(state, fx, 10, shielded((i, s) => {
-    const boss = s.boss;
-    const core = boss && boss.cores ? boss.cores[1] : null;
-    const input = idleInput(core ? core.x : 640, core ? core.y : 210);
+  runSteps(state, fx, 8, shielded(() => {
+    const input = idleInput(eclipse.x, eclipse.y);
     input.firing = true;
-    input.moveX = 0.3;
+    input.moveX = 0.25;
     return input;
   }));
   state.player.invulnerableTimer = 0;
   state.chainTimer = Math.max(state.chainTimer, 3.2);
-  const core = state.boss && state.boss.cores ? state.boss.cores[1] : null;
-  return { state, fx, aimX: core ? core.x : 640, aimY: core ? core.y : 210, clock: 21.7 };
+  if (state.event) state.event.timer = Math.max(state.event.timer, 6.2);
+  return { state, fx, aimX: eclipse.x, aimY: eclipse.y, clock: 21.7 };
 }
 
 function stageGameOver(seed) {
   const state = createWorld(seed);
   const fx = createEffects(seed);
-  startRun(state);
-  // Earn an honest score and a fistful of feats first: a hundred seconds of
-  // competent piloting through the Crown on wave 5.
-  runSteps(state, fx, 60 * 100, () => pilotInput(state, 0.5));
+  startRun(state, 'endless');
+  runSteps(state, fx, 60 * 170, () => pilotInput(state));
   if (state.screen !== SCREEN_OVER) {
-    // Then fly straight at the nearest foe with no firing until the hull gives
-    // out, the way a tired player's last life actually ends.
     state.lives = 1;
     state.player.invulnerableTimer = 0;
     state.powerups.aegis = false;
+    state.powerups.phoenix = 0;
     runSteps(state, fx, 60 * 20, () => {
       const player = state.player;
       let nearest = null;
       let nearestDist = Infinity;
       for (const enemy of state.enemies) {
         const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
-        if (dist < nearestDist) {
-          nearestDist = dist;
-          nearest = enemy;
-        }
+        if (dist < nearestDist) { nearestDist = dist; nearest = enemy; }
       }
       const input = idleInput(player.x, player.y - 100);
       if (nearest) {
@@ -324,7 +254,6 @@ function stageGameOver(seed) {
     dart.spawnTimer = 0;
     runSteps(state, fx, 30, () => idleInput());
   }
-  // Let the last explosion settle and its callouts fade before the still frame.
   runSteps(state, fx, 115, () => idleInput());
   return { state, fx, aimX: ARENA_WIDTH / 2, aimY: ARENA_HEIGHT / 2, clock: 9.4 };
 }
@@ -332,7 +261,7 @@ function stageGameOver(seed) {
 export function stageShot(name, seed) {
   if (name === 'cover') return stageCover(seed);
   if (name === 'title') return stageTitle(seed);
-  if (name === 'graze') return stageGraze(seed);
+  if (name === 'eclipse') return stageEclipse(seed);
   if (name === 'gameover') return stageGameOver(seed);
   return null;
 }
