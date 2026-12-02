@@ -151,14 +151,57 @@ export function playShieldFlare(audio) {
   tone(audio, 320, 180, 0.08, 'square', 0.07);
 }
 
+export function playPowerup(audio) {
+  tone(audio, 660, 660, 0.07, 'triangle', 0.13);
+  tone(audio, 880, 880, 0.07, 'triangle', 0.13, 0.06);
+  tone(audio, 1174, 1174, 0.12, 'triangle', 0.13, 0.12);
+}
+
+export function playFeat(audio) {
+  tone(audio, 784, 784, 0.09, 'sine', 0.12);
+  tone(audio, 988, 988, 0.09, 'sine', 0.12, 0.08);
+  tone(audio, 1318, 1318, 0.16, 'sine', 0.12, 0.16);
+}
+
+export function playPerfectSwap(audio) {
+  tone(audio, 1046, 1568, 0.09, 'sine', 0.11);
+}
+
+export function playChainMilestone(audio, multiplier) {
+  const base = multiplier >= 9 ? 880 : 659;
+  tone(audio, base, base * 1.5, 0.12, 'triangle', 0.12);
+}
+
+export function playAegisSave(audio) {
+  tone(audio, 520, 1040, 0.14, 'sine', 0.16);
+  noiseBurst(audio, 0.12, 0.08, 3200);
+}
+
+export function playBossShift(audio) {
+  tone(audio, 240, 480, 0.16, 'sawtooth', 0.09);
+}
+
+export function playTelegraph(audio) {
+  tone(audio, 980, 980, 0.05, 'square', 0.05);
+}
+
 export function playEventSound(audio, event) {
   switch (event.type) {
     case 'shoot': playShoot(audio, event.polarity); break;
     case 'swap': playSwap(audio, event.polarity); break;
     case 'dash': playDash(audio); break;
-    case 'enemyDie': playExplosion(audio, event.kind === 'bulwark' || event.kind === 'crown'); break;
+    case 'enemyDie': playExplosion(audio, event.kind === 'bulwark' || event.kind === 'crown' || event.kind === 'maw' || event.elite); break;
     case 'graze': playGraze(audio); break;
     case 'pickup': playPickup(audio, event.kind); break;
+    case 'powerup': playPowerup(audio); break;
+    case 'feat': playFeat(audio); break;
+    case 'perfectSwap': playPerfectSwap(audio); break;
+    case 'chainMilestone': playChainMilestone(audio, event.multiplier); break;
+    case 'aegisSave': playAegisSave(audio); break;
+    case 'bossShift': playBossShift(audio); break;
+    case 'lancerTelegraph': playTelegraph(audio); break;
+    case 'bossFanTelegraph': playTelegraph(audio); break;
+    case 'bossEnrage': playBossAlarm(audio); break;
     case 'lifeUp': playLifeUp(audio); break;
     case 'playerHit': playHurt(audio); break;
     case 'bomb': playBomb(audio); break;

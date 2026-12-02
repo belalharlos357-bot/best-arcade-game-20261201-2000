@@ -1,8 +1,9 @@
 // POLARITY DRIFT headless bot test. Drives the pure simulation in game/src/world.js
 // with a simple pilot (aim at the nearest foe, swap to its polarity, kite and strafe,
-// dash away from close bullets, bomb when swarmed) and checks the promises the
-// design makes: score rises, waves advance, a passive player dies into game over,
-// restart resets, and the same seed replays bit-for-bit.
+// dash away from close bullets, sidestep the helix beam, bomb when swarmed) and
+// checks the promises the design makes: score rises, waves advance, bosses fall,
+// power-ups and feats get earned, a passive player dies into game over, restart
+// resets, and the same seed replays bit-for-bit.
 
 import { SCREEN_OVER, SCREEN_PLAYING, createWorld, hashState, startRun, stepWorld } from '../game/src/world.js';
 import { idleInput } from '../game/src/input.js';
@@ -62,6 +63,25 @@ function botInput(state) {
     moveY += Math.sin(away) * 1.4;
     if (threatDist < 62 && player.dashCooldown <= 0) input.dashPressed = true;
   }
+  // Sidestep the helix beam: move perpendicular away from the core segment.
+  const boss = state.boss;
+  if (boss && boss.kind === 'helix' && boss.cores.every((core) => !core.dead)) {
+    const [a, b] = boss.cores;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lengthSq = dx * dx + dy * dy;
+    let t = lengthSq > 0 ? ((player.x - a.x) * dx + (player.y - a.y) * dy) / lengthSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    const nearX = a.x + dx * t;
+    const nearY = a.y + dy * t;
+    const beamDist = Math.hypot(player.x - nearX, player.y - nearY);
+    if (beamDist < 110) {
+      const away = Math.atan2(player.y - nearY, player.x - nearX);
+      moveX += Math.cos(away) * 1.6;
+      moveY += Math.sin(away) * 1.6;
+      if (beamDist < 45 && player.dashCooldown <= 0) input.dashPressed = true;
+    }
+  }
   // Drift toward the nearest pickup when nothing is pressing.
   if ((!nearest || nearestDist > 240) && state.pickups.length > 0) {
     const pickup = state.pickups[0];
@@ -84,14 +104,22 @@ function runBot(seed, seconds) {
   let deaths = 0;
   let maxWave = 1;
   let scoreAt60 = 0;
+  let powerupsCollected = 0;
+  let aegisSaves = 0;
+  let elitesKilled = 0;
   for (let i = 0; i < steps; i++) {
     stepWorld(state, botInput(state), STEP);
-    for (const event of state.events) if (event.type === 'playerHit') deaths++;
+    for (const event of state.events) {
+      if (event.type === 'playerHit') deaths++;
+      if (event.type === 'powerup') powerupsCollected++;
+      if (event.type === 'aegisSave') aegisSaves++;
+      if (event.type === 'enemyDie' && event.elite) elitesKilled++;
+    }
     if (state.wave > maxWave) maxWave = state.wave;
     if (i === 60 * 60) scoreAt60 = state.score;
     if (state.screen === SCREEN_OVER) break;
   }
-  return { state, deaths, maxWave, scoreAt60 };
+  return { state, deaths, maxWave, scoreAt60, powerupsCollected, aegisSaves, elitesKilled };
 }
 
 function check(name, condition, detail) {
@@ -106,6 +134,11 @@ check('score rises over time', main.state.score > main.scoreAt60, main.scoreAt60
 check('waves advance', main.maxWave >= 3, 'maxWave=' + main.maxWave + ' finalWave=' + main.state.wave);
 check('bot kills and grazes', main.state.kills > 20 && main.state.grazes > 0, 'kills=' + main.state.kills + ' grazes=' + main.state.grazes + ' maxChain=x' + main.state.maxMultiplier);
 console.log('  bot run: lives=' + main.state.lives + ' deaths=' + main.deaths + ' screen=' + main.state.screen + ' hash=' + hashState(main.state));
+check('boss falls', main.state.bossesDown >= 1, 'bossesDown=' + main.state.bossesDown);
+check('power-ups collected', main.powerupsCollected >= 1, 'powerups=' + main.powerupsCollected + ' aegisSaves=' + main.aegisSaves);
+check('feats earned', main.state.featsEarned.length >= 3, 'feats=' + main.state.featsEarned.length + ' [' + main.state.featsEarned.join(',') + ']');
+check('elites killed', main.elitesKilled >= 1, 'elitesKilled=' + main.elitesKilled);
+check('perfect swaps land', main.state.perfectSwaps >= 1, 'perfectSwaps=' + main.state.perfectSwaps);
 
 // 2. A passive player dies into game over with a final score.
 const passive = createWorld(42);

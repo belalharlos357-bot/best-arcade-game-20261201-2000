@@ -1,22 +1,28 @@
-// POLARITY DRIFT simulation: player movement and dashing, polarity-matched gunfire,
-// five enemy behaviours plus the Crown of Static boss, graze-and-chain scoring that
-// pays for risk, pickups, waves and game over. Pure and DOM-free: the browser loop,
-// the screenshot scenes and the headless bot test all drive this same code.
+// POLARITY DRIFT simulation: player movement and dashing, polarity-matched
+// gunfire, six enemy behaviours plus elites and three rotating bosses (Crown of
+// Static, Twin Helix, Violet Maw), graze-and-chain scoring that pays for risk,
+// perfect-swap bonuses, timed power-ups, feats, waves and game over. Pure and
+// DOM-free: the browser loop, the screenshot scenes and the headless bot test
+// all drive this same code.
 
 import {
   ARENA_HEIGHT,
   ARENA_MARGIN,
   ARENA_WIDTH,
   DEATH_CAUSES,
+  ELITE_TUNING,
   ENEMY_STATS,
+  FEATS,
   INTERMISSION_SECONDS,
   MAX_ACTIVE_ENEMIES,
   PLAYER_TUNING,
   POLARITY_AMBER,
   POLARITY_CYAN,
+  POWERUP_KINDS,
+  POWERUP_TUNING,
   SPAWN_TELEGRAPH_SECONDS,
 } from './config.js';
-import { bossHitPoints, buildWaveQueue, isBossWave } from './enemies.js';
+import { bossForWave, bossHitPoints, buildWaveQueue, isBossWave } from './enemies.js';
 import { angleTo, clamp, createRng, distance } from './random.js';
 
 export const SCREEN_TITLE = 'title';
@@ -43,9 +49,18 @@ export function createWorld(seed) {
     shards: 0,
     chainCount: 0,
     chainTimer: 0,
+    chainMilestone: 0,
     maxMultiplier: 1,
     kills: 0,
     grazes: 0,
+    dashKills: 0,
+    polarityBreaks: 0,
+    perfectSwaps: 0,
+    bossesDown: 0,
+    flawlessWaves: 0,
+    featsEarned: [],
+    lastSwapAt: -99,
+    powerups: { rapid: 0, twin: 0, magnet: 0, aegis: false },
     lastDeathCause: '',
     player: freshPlayer(),
     enemies: [],
@@ -109,6 +124,24 @@ function feedChain(state) {
   state.chainTimer = PLAYER_TUNING.chainWindow;
   const multiplier = currentMultiplier(state);
   if (multiplier > state.maxMultiplier) state.maxMultiplier = multiplier;
+  if (multiplier >= 9 && state.chainMilestone < 9) {
+    state.chainMilestone = 9;
+    emit(state, { type: 'chainMilestone', multiplier: 9, x: state.player.x, y: state.player.y });
+  } else if (multiplier >= 5 && state.chainMilestone < 5) {
+    state.chainMilestone = 5;
+    emit(state, { type: 'chainMilestone', multiplier: 5, x: state.player.x, y: state.player.y });
+  }
+}
+
+function checkFeats(state) {
+  for (const feat of FEATS) {
+    if (state.featsEarned.includes(feat.id)) continue;
+    const value = state[feat.counter] || 0;
+    if (value >= feat.need) {
+      state.featsEarned.push(feat.id);
+      emit(state, { type: 'feat', id: feat.id, name: feat.name, x: state.player.x, y: state.player.y - 70 });
+    }
+  }
 }
 
 export function startRun(state) {
@@ -119,9 +152,18 @@ export function startRun(state) {
   state.shards = 0;
   state.chainCount = 0;
   state.chainTimer = 0;
+  state.chainMilestone = 0;
   state.maxMultiplier = 1;
   state.kills = 0;
   state.grazes = 0;
+  state.dashKills = 0;
+  state.polarityBreaks = 0;
+  state.perfectSwaps = 0;
+  state.bossesDown = 0;
+  state.flawlessWaves = 0;
+  state.featsEarned = [];
+  state.lastSwapAt = -99;
+  state.powerups = { rapid: 0, twin: 0, magnet: 0, aegis: false };
   state.lastDeathCause = '';
   state.player = freshPlayer();
   state.enemies = [];
@@ -145,11 +187,9 @@ function beginWave(state, wave) {
   state.spawnTimer = 0.7;
   state.intermissionTimer = 0;
   if (isBossWave(wave)) {
-    const boss = spawnEnemyAt(state, 'crown', POLARITY_CYAN, ARENA_WIDTH / 2, 130);
-    boss.hp = bossHitPoints(wave);
-    boss.maxHp = boss.hp;
-    state.boss = boss;
-    state.banner = { title: 'CROWN OF STATIC', subtitle: 'WAVE ' + wave, timer: 2.6, total: 2.6 };
+    const bossDef = bossForWave(wave);
+    spawnBoss(state, bossDef, wave);
+    state.banner = { title: bossDef.name, subtitle: bossDef.subtitle, timer: 2.6, total: 2.6, boss: true };
     emit(state, { type: 'bossAlarm', wave });
   } else {
     state.banner = { title: 'WAVE ' + wave, subtitle: waveSubtitle(wave), timer: 2.0, total: 2.0 };
@@ -163,30 +203,90 @@ function waveSubtitle(wave) {
   if (wave === 3) return 'ORBITERS CIRCLE THEN DIVE';
   if (wave === 4) return 'SPLITTERS BREAK INTO DARTS';
   if (wave === 5) return 'BULWARK SHIELDS ONLY BREAK TO MATCHING FIRE';
+  if (wave === 6) return 'LANCERS TELEGRAPH THEN CHARGE';
+  if (wave === 7) return 'ELITES CARRY POWER-UPS';
   return 'GRAZE DANGER TO FEED THE CHAIN';
 }
 
-export function spawnEnemyAt(state, kind, polarity, x, y) {
+export function spawnBoss(state, bossDef, wave) {
+  const totalHp = bossHitPoints(wave);
+  if (bossDef.kind === 'crown') {
+    const boss = spawnEnemyAt(state, 'crown', POLARITY_CYAN, ARENA_WIDTH / 2, 140);
+    boss.hp = totalHp;
+    boss.maxHp = totalHp;
+    state.boss = { kind: 'crown', name: bossDef.name, entity: boss, maxHp: totalHp };
+  } else if (bossDef.kind === 'maw') {
+    const boss = spawnEnemyAt(state, 'maw', POLARITY_AMBER, ARENA_WIDTH / 2, 150);
+    boss.hp = Math.round(totalHp * 1.15);
+    boss.maxHp = boss.hp;
+    boss.shiftTimer = 6;
+    boss.fanTimer = 2.4;
+    boss.fanState = 'idle';
+    boss.fanLeft = 0;
+    boss.summonTimer = 5.5;
+    state.boss = { kind: 'maw', name: bossDef.name, entity: boss, maxHp: boss.hp };
+  } else {
+    const amber = spawnEnemyAt(state, 'helixCore', POLARITY_AMBER, ARENA_WIDTH / 2 - 95, 210);
+    const cyan = spawnEnemyAt(state, 'helixCore', POLARITY_CYAN, ARENA_WIDTH / 2 + 95, 210);
+    amber.hp = Math.round(totalHp * 0.55);
+    amber.maxHp = amber.hp;
+    cyan.hp = Math.round(totalHp * 0.45);
+    cyan.maxHp = cyan.hp;
+    amber.spawnTimer = 0.5;
+    cyan.spawnTimer = 0.5;
+    state.boss = {
+      kind: 'helix',
+      name: bossDef.name,
+      cores: [amber, cyan],
+      maxHp: amber.maxHp + cyan.maxHp,
+      cx: ARENA_WIDTH / 2,
+      cy: 210,
+      angle: 0,
+      fireTimer: 0.8,
+      fireSide: 0,
+      spiralAngle: 0,
+      ringTimer: 3.2,
+      beamGrazeCooldown: 0,
+      enraged: false,
+    };
+  }
+}
+
+// Combined boss health for the HUD bar; null when no boss is alive.
+export function bossHealth(state) {
+  const boss = state.boss;
+  if (!boss) return null;
+  if (boss.kind === 'helix') {
+    const hp = boss.cores.reduce((sum, core) => sum + Math.max(0, core.hp), 0);
+    return { name: boss.name, fraction: hp / boss.maxHp };
+  }
+  if (boss.entity.dead) return null;
+  return { name: boss.name, fraction: Math.max(0, boss.entity.hp / boss.maxHp) };
+}
+
+export function spawnEnemyAt(state, kind, polarity, x, y, elite) {
   const stats = ENEMY_STATS[kind];
+  const isElite = Boolean(elite);
   const enemy = {
     id: nextEntityId++,
     kind,
     polarity,
+    elite: isElite,
     x,
     y,
     vx: 0,
     vy: 0,
-    hp: stats.hp,
-    maxHp: stats.hp,
-    radius: stats.radius,
-    score: stats.score,
+    hp: isElite ? Math.ceil(stats.hp * ELITE_TUNING.hpScale) : stats.hp,
+    maxHp: isElite ? Math.ceil(stats.hp * ELITE_TUNING.hpScale) : stats.hp,
+    radius: isElite ? stats.radius * ELITE_TUNING.radiusScale : stats.radius,
+    score: isElite ? stats.score * ELITE_TUNING.scoreScale : stats.score,
     age: 0,
     spawnTimer: SPAWN_TELEGRAPH_SECONDS,
     hitFlash: 0,
     shieldFlare: 0,
     grazeCooldown: 0,
     phase: state.rng.range(0, Math.PI * 2),
-    mode: kind === 'orbiter' ? 'orbit' : 'chase',
+    mode: kind === 'orbiter' ? 'orbit' : kind === 'lancer' ? 'stalk' : 'chase',
     modeTimer: kind === 'orbiter' ? 2.3 : 0,
     orbitAngle: angleTo(state.player.x, state.player.y, x, y),
     diveDirectionX: 0,
@@ -222,7 +322,7 @@ export function spawnEnemyBulletAt(state, x, y, vx, vy, polarity, sourceKind) {
 
 function seedTitleDrift(state) {
   state.enemies = [];
-  const kinds = ['dart', 'weaver', 'orbiter', 'splitter', 'dart', 'weaver', 'dart', 'orbiter'];
+  const kinds = ['dart', 'weaver', 'orbiter', 'splitter', 'dart', 'weaver', 'lancer', 'orbiter'];
   for (let i = 0; i < kinds.length; i++) {
     const enemy = spawnEnemyAt(
       state,
@@ -278,16 +378,24 @@ export function stepWorld(state, input, dt) {
   if (state.slowMotionTimer > 0) state.slowMotionTimer -= dt;
   if (state.chainTimer > 0) {
     state.chainTimer -= dt;
-    if (state.chainTimer <= 0) state.chainCount = 0;
+    if (state.chainTimer <= 0) {
+      state.chainCount = 0;
+      state.chainMilestone = 0;
+    }
+  }
+  for (const kind of ['rapid', 'twin', 'magnet']) {
+    if (state.powerups[kind] > 0) state.powerups[kind] = Math.max(0, state.powerups[kind] - dt);
   }
 
   stepSpawning(state, dt);
   stepPlayer(state, input, dt);
   stepEnemies(state, dt);
+  stepBoss(state, dt);
   stepBullets(state, dt);
   stepPickups(state, dt);
   stepCollisions(state, dt);
   stepWaveFlow(state, dt);
+  checkFeats(state);
 }
 
 function stepSpawning(state, dt) {
@@ -296,7 +404,7 @@ function stepSpawning(state, dt) {
   if (state.spawnTimer > 0) return;
   if (state.enemies.length >= MAX_ACTIVE_ENEMIES) return;
   const next = state.spawnQueue.shift();
-  spawnEnemyAt(state, next.kind, next.polarity, next.x, next.y);
+  spawnEnemyAt(state, next.kind, next.polarity, next.x, next.y, next.elite);
   state.spawnTimer = next.delay;
 }
 
@@ -317,6 +425,7 @@ function stepPlayer(state, input, dt) {
 
   if (input.swapPressed) {
     player.polarity = player.polarity === POLARITY_AMBER ? POLARITY_CYAN : POLARITY_AMBER;
+    state.lastSwapAt = state.time;
     emit(state, { type: 'swap', polarity: player.polarity, x: player.x, y: player.y });
   }
 
@@ -353,20 +462,26 @@ function stepPlayer(state, input, dt) {
   player.y = clamp(player.y + player.vy * dt, ARENA_MARGIN + player.radius, ARENA_HEIGHT - ARENA_MARGIN - player.radius);
 
   if (input.firing && player.fireCooldown <= 0) {
-    player.fireCooldown = PLAYER_TUNING.fireInterval;
+    const rapidScale = state.powerups.rapid > 0 ? POWERUP_TUNING.rapid.fireScale : 1;
+    player.fireCooldown = PLAYER_TUNING.fireInterval * rapidScale;
     player.recoil = 1;
     player.muzzleFlash = 0.05;
-    const spread = state.rng.range(-0.018, 0.018);
-    const angle = player.aimAngle + spread;
-    state.playerBullets.push({
-      id: nextEntityId++,
-      x: player.x + Math.cos(player.aimAngle) * 18,
-      y: player.y + Math.sin(player.aimAngle) * 18,
-      vx: Math.cos(angle) * PLAYER_TUNING.bulletSpeed,
-      vy: Math.sin(angle) * PLAYER_TUNING.bulletSpeed,
-      polarity: player.polarity,
-      life: PLAYER_TUNING.bulletLife,
-    });
+    const offsets = state.powerups.twin > 0 ? [-8, 8] : [0];
+    for (const offset of offsets) {
+      const spread = state.rng.range(-0.018, 0.018);
+      const angle = player.aimAngle + spread;
+      const perpX = -Math.sin(player.aimAngle) * offset;
+      const perpY = Math.cos(player.aimAngle) * offset;
+      state.playerBullets.push({
+        id: nextEntityId++,
+        x: player.x + Math.cos(player.aimAngle) * 18 + perpX,
+        y: player.y + Math.sin(player.aimAngle) * 18 + perpY,
+        vx: Math.cos(angle) * PLAYER_TUNING.bulletSpeed,
+        vy: Math.sin(angle) * PLAYER_TUNING.bulletSpeed,
+        polarity: player.polarity,
+        life: PLAYER_TUNING.bulletLife,
+      });
+    }
     emit(state, { type: 'shoot', polarity: player.polarity, x: player.x, y: player.y, angle: player.aimAngle });
   }
 
@@ -398,46 +513,57 @@ function respawnPlayer(state) {
 
 function stepEnemies(state, dt) {
   const player = state.player;
-  const speedScale = 1 + Math.min(0.45, state.wave * 0.022);
+  const speedScale = 1 + Math.min(0.6, state.wave * 0.03);
   for (const enemy of state.enemies) {
     if (enemy.spawnTimer > 0) {
       enemy.spawnTimer -= dt;
       continue;
     }
     enemy.age += dt;
-    enemy.rotation += dt * (enemy.kind === 'crown' ? 0.35 : 1.4);
+    enemy.rotation += dt * (enemy.kind === 'crown' || enemy.kind === 'maw' ? 0.35 : 1.4);
     if (enemy.hitFlash > 0) enemy.hitFlash -= dt;
     if (enemy.shieldFlare > 0) enemy.shieldFlare -= dt;
     if (enemy.grazeCooldown > 0) enemy.grazeCooldown -= dt;
     const stats = ENEMY_STATS[enemy.kind];
+    const speedMul = enemy.elite ? ELITE_TUNING.speedScale : 1;
     const toPlayer = angleTo(enemy.x, enemy.y, player.x, player.y);
     const dist = distance(enemy.x, enemy.y, player.x, player.y);
 
     if (enemy.kind === 'dart') {
-      const speed = Math.min(235, stats.speed * speedScale);
+      const speed = Math.min(245, stats.speed * speedScale) * speedMul;
       enemy.vx = Math.cos(toPlayer) * speed;
       enemy.vy = Math.sin(toPlayer) * speed;
     } else if (enemy.kind === 'weaver') {
       const sway = Math.sin(enemy.age * 5.2 + enemy.phase) * 135;
-      enemy.vx = Math.cos(toPlayer) * stats.speed + Math.cos(toPlayer + Math.PI / 2) * sway;
-      enemy.vy = Math.sin(toPlayer) * stats.speed + Math.sin(toPlayer + Math.PI / 2) * sway;
+      enemy.vx = (Math.cos(toPlayer) * stats.speed + Math.cos(toPlayer + Math.PI / 2) * sway) * speedMul;
+      enemy.vy = (Math.sin(toPlayer) * stats.speed + Math.sin(toPlayer + Math.PI / 2) * sway) * speedMul;
     } else if (enemy.kind === 'orbiter') {
       stepOrbiter(state, enemy, dt, toPlayer, dist);
     } else if (enemy.kind === 'splitter') {
-      enemy.vx = Math.cos(toPlayer) * stats.speed;
-      enemy.vy = Math.sin(toPlayer) * stats.speed;
+      enemy.vx = Math.cos(toPlayer) * stats.speed * speedMul;
+      enemy.vy = Math.sin(toPlayer) * stats.speed * speedMul;
     } else if (enemy.kind === 'bulwark') {
-      const advance = dist > 185 ? stats.speed : 0;
+      const advance = dist > 185 ? stats.speed * speedMul : 0;
       enemy.vx = Math.cos(toPlayer) * advance;
       enemy.vy = Math.sin(toPlayer) * advance;
       stepBulwarkFire(state, enemy, dt, toPlayer);
+    } else if (enemy.kind === 'lancer') {
+      stepLancer(state, enemy, dt, toPlayer, dist, speedMul);
     } else if (enemy.kind === 'crown') {
       stepCrown(state, enemy, dt, toPlayer);
+    } else if (enemy.kind === 'maw') {
+      stepMaw(state, enemy, dt, toPlayer, dist);
+    } else if (enemy.kind === 'helixCore') {
+      // Cores are positioned by the helix controller in stepBoss.
+      enemy.vx = 0;
+      enemy.vy = 0;
     }
 
     if (enemy.kind !== 'orbiter' || enemy.mode !== 'orbit') {
-      enemy.x += enemy.vx * dt;
-      enemy.y += enemy.vy * dt;
+      if (enemy.kind !== 'helixCore') {
+        enemy.x += enemy.vx * dt;
+        enemy.y += enemy.vy * dt;
+      }
     }
     enemy.x = clamp(enemy.x, ARENA_MARGIN + enemy.radius * 0.5, ARENA_WIDTH - ARENA_MARGIN - enemy.radius * 0.5);
     enemy.y = clamp(enemy.y, ARENA_MARGIN + enemy.radius * 0.5, ARENA_HEIGHT - ARENA_MARGIN - enemy.radius * 0.5);
@@ -477,6 +603,43 @@ function stepOrbiter(state, enemy, dt, toPlayer, dist) {
   }
 }
 
+// The lancer stalks at mid range, shakes through a readable wind-up, then
+// charges in a straight line — sidestep it or dash through it.
+function stepLancer(state, enemy, dt, toPlayer, dist, speedMul) {
+  enemy.modeTimer -= dt;
+  if (enemy.mode === 'stalk') {
+    const speed = ENEMY_STATS.lancer.speed * speedMul * (dist > 340 ? 1.5 : 0.85);
+    enemy.vx = Math.cos(toPlayer) * speed;
+    enemy.vy = Math.sin(toPlayer) * speed;
+    if (dist < 350 && dist > 90) {
+      enemy.mode = 'windup';
+      enemy.modeTimer = 0.55;
+      emit(state, { type: 'lancerTelegraph', x: enemy.x, y: enemy.y, polarity: enemy.polarity });
+    }
+  } else if (enemy.mode === 'windup') {
+    enemy.vx = 0;
+    enemy.vy = 0;
+    enemy.diveDirectionX = Math.cos(toPlayer);
+    enemy.diveDirectionY = Math.sin(toPlayer);
+    if (enemy.modeTimer <= 0) {
+      enemy.mode = 'charge';
+      enemy.modeTimer = 0.5;
+      emit(state, { type: 'lancerCharge', x: enemy.x, y: enemy.y, polarity: enemy.polarity });
+    }
+  } else if (enemy.mode === 'charge') {
+    enemy.vx = enemy.diveDirectionX * 545;
+    enemy.vy = enemy.diveDirectionY * 545;
+    if (enemy.modeTimer <= 0) {
+      enemy.mode = 'recover';
+      enemy.modeTimer = 0.9;
+    }
+  } else {
+    enemy.vx = Math.cos(toPlayer) * 38;
+    enemy.vy = Math.sin(toPlayer) * 38;
+    if (enemy.modeTimer <= 0) enemy.mode = 'stalk';
+  }
+}
+
 function stepBulwarkFire(state, enemy, dt, toPlayer) {
   if (enemy.burstLeft > 0) {
     enemy.burstTimer -= dt;
@@ -498,7 +661,6 @@ function stepBulwarkFire(state, enemy, dt, toPlayer) {
 }
 
 function stepCrown(state, enemy, dt, toPlayer) {
-  const player = state.player;
   const hpFraction = enemy.hp / enemy.maxHp;
   if (enemy.chargeState === 'telegraph') {
     enemy.vx = 0;
@@ -572,17 +734,163 @@ function stepCrown(state, enemy, dt, toPlayer) {
     enemy.chargeTimer = 0.6;
     emit(state, { type: 'bossChargeTelegraph', x: enemy.x, y: enemy.y, angle: toPlayer });
   }
+}
+
+// The Violet Maw: a slow hunger that fans alternating-polarity bullets, flips
+// its own colour every few seconds so the swap button stays hot, and lunges
+// when wounded.
+function stepMaw(state, enemy, dt, toPlayer, dist) {
+  const hpFraction = enemy.hp / enemy.maxHp;
+
+  enemy.shiftTimer -= dt;
+  if (enemy.shiftTimer <= 0) {
+    enemy.shiftTimer = hpFraction < 0.4 ? 4.5 : 6;
+    enemy.polarity = enemy.polarity === POLARITY_AMBER ? POLARITY_CYAN : POLARITY_AMBER;
+    emit(state, { type: 'bossShift', x: enemy.x, y: enemy.y, polarity: enemy.polarity });
+  }
+
+  if (enemy.chargeState === 'telegraph') {
+    enemy.vx = 0;
+    enemy.vy = 0;
+    enemy.chargeTimer -= dt;
+    if (enemy.chargeTimer <= 0) {
+      enemy.chargeState = 'charging';
+      enemy.chargeTimer = 0.7;
+      enemy.diveDirectionX = Math.cos(toPlayer);
+      enemy.diveDirectionY = Math.sin(toPlayer);
+    }
+    return;
+  }
+  if (enemy.chargeState === 'charging') {
+    enemy.vx = enemy.diveDirectionX * 315;
+    enemy.vy = enemy.diveDirectionY * 315;
+    enemy.chargeTimer -= dt;
+    if (enemy.chargeTimer <= 0) {
+      enemy.chargeState = 'idle';
+      enemy.chargeTimer = hpFraction < 0.4 ? 4.2 : 6.5;
+    }
+    return;
+  }
+
+  const drift = dist > 230 ? ENEMY_STATS.maw.speed : ENEMY_STATS.maw.speed * 0.35;
+  enemy.vx = Math.cos(toPlayer) * drift;
+  enemy.vy = Math.sin(toPlayer) * drift;
+
+  enemy.fanTimer -= dt;
+  if (enemy.fanState === 'telegraph') {
+    if (enemy.fanTimer <= 0) {
+      enemy.fanState = 'idle';
+      enemy.fanTimer = hpFraction < 0.4 ? 2.2 : 2.9;
+      const fans = hpFraction < 0.4 ? 2 : 1;
+      for (let f = 0; f < fans; f++) {
+        const base = toPlayer + (f === 0 ? 0 : 0.18);
+        for (let i = 0; i < 9; i++) {
+          const angle = base + (i - 4) * 0.13;
+          const speed = 235;
+          spawnEnemyBulletAt(
+            state, enemy.x, enemy.y,
+            Math.cos(angle) * speed, Math.sin(angle) * speed,
+            (i + f) % 2 === 0 ? enemy.polarity : 1 - enemy.polarity, 'maw',
+          );
+        }
+      }
+      emit(state, { type: 'bossFan', x: enemy.x, y: enemy.y, polarity: enemy.polarity });
+    }
+  } else if (enemy.fanTimer <= 0) {
+    enemy.fanState = 'telegraph';
+    enemy.fanTimer = 0.5;
+    emit(state, { type: 'bossFanTelegraph', x: enemy.x, y: enemy.y });
+  }
+
+  enemy.summonTimer -= dt;
+  if (enemy.summonTimer <= 0 && state.enemies.length < MAX_ACTIVE_ENEMIES - 2) {
+    enemy.summonTimer = 6.0;
+    for (let i = 0; i < 2; i++) {
+      const dart = spawnEnemyAt(state, 'dart', i % 2 === 0 ? POLARITY_AMBER : POLARITY_CYAN, enemy.x + (i === 0 ? -90 : 90), enemy.y + 30);
+      dart.spawnTimer = 0.4;
+    }
+    emit(state, { type: 'bossSummon', x: enemy.x, y: enemy.y });
+  }
+
+  enemy.chargeTimer -= dt;
+  if (enemy.chargeTimer <= 0 && hpFraction < 0.75) {
+    enemy.chargeState = 'telegraph';
+    enemy.chargeTimer = 0.6;
+    emit(state, { type: 'bossChargeTelegraph', x: enemy.x, y: enemy.y, angle: toPlayer });
+  }
+}
+
+// The Twin Helix controller: two cores orbit a drifting centre, joined by a
+// lethal beam, each spraying its own colour in a spiral. Kill one and the
+// survivor spins faster and fires rings.
+function stepBoss(state, dt) {
+  const boss = state.boss;
+  if (!boss || boss.kind !== 'helix') return;
+  const player = state.player;
+  const alive = boss.cores.filter((core) => !core.dead);
+  if (alive.length === 0) return;
+
+  if (boss.beamGrazeCooldown > 0) boss.beamGrazeCooldown -= dt;
+
+  // The centre drifts on a slow lissajous, biased toward the player's half.
+  const t = state.time;
+  const targetX = ARENA_WIDTH / 2 + Math.sin(t * 0.31) * 260;
+  const targetY = 250 + Math.sin(t * 0.53) * 90;
+  boss.cx += (targetX - boss.cx) * Math.min(1, dt * 0.7);
+  boss.cy += (targetY - boss.cy) * Math.min(1, dt * 0.7);
+  boss.angle += dt * (boss.enraged ? 1.15 : 0.72);
+
+  const orbitRadius = 98;
+  boss.cores.forEach((core, i) => {
+    if (core.dead) return;
+    const a = boss.angle + i * Math.PI;
+    core.x = boss.cx + Math.cos(a) * orbitRadius;
+    core.y = boss.cy + Math.sin(a) * orbitRadius * 0.72;
+    core.rotation += dt * 2.2;
+  });
+
+  // Spiral streams: cores alternate shots at a rotating angle.
+  boss.fireTimer -= dt;
+  if (boss.fireTimer <= 0) {
+    boss.fireTimer = boss.enraged ? 0.09 : 0.14;
+    const core = alive[boss.fireSide % alive.length];
+    boss.fireSide++;
+    boss.spiralAngle += 0.62;
+    const speed = 175;
+    spawnEnemyBulletAt(
+      state, core.x, core.y,
+      Math.cos(boss.spiralAngle) * speed, Math.sin(boss.spiralAngle) * speed,
+      core.polarity, 'helixCore',
+    );
+    emit(state, { type: 'enemyShoot', x: core.x, y: core.y, polarity: core.polarity });
+  }
+
+  if (boss.enraged) {
+    boss.ringTimer -= dt;
+    if (boss.ringTimer <= 0) {
+      boss.ringTimer = 3.0;
+      const core = alive[0];
+      const count = 16;
+      const offset = state.rng.range(0, Math.PI * 2);
+      for (let i = 0; i < count; i++) {
+        const angle = offset + (i / count) * Math.PI * 2;
+        spawnEnemyBulletAt(state, core.x, core.y, Math.cos(angle) * 155, Math.sin(angle) * 155, core.polarity, 'helixCore');
+      }
+      emit(state, { type: 'bossRing', x: core.x, y: core.y });
+    }
+  }
   void player;
 }
 
 function separateEnemies(state) {
   const list = state.enemies;
+  const immovable = (e) => e.kind === 'crown' || e.kind === 'maw' || e.kind === 'helixCore';
   for (let i = 0; i < list.length; i++) {
     for (let j = i + 1; j < list.length; j++) {
       const a = list[i];
       const b = list[j];
       if (a.spawnTimer > 0 || b.spawnTimer > 0) continue;
-      if (a.kind === 'crown' || b.kind === 'crown') continue;
+      if (immovable(a) || immovable(b)) continue;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dist = Math.hypot(dx, dy);
@@ -640,6 +948,8 @@ function killEnemy(state, enemy, matching, source) {
   enemy.dead = true;
   state.kills++;
   feedChain(state);
+  if (matching) state.polarityBreaks++;
+  if (source === 'dash') state.dashKills++;
   let base = enemy.score;
   if (matching) base *= 2;
   if (source === 'dash') base += 60;
@@ -650,41 +960,69 @@ function killEnemy(state, enemy, matching, source) {
     y: enemy.y,
     kind: enemy.kind,
     polarity: enemy.polarity,
+    elite: enemy.elite,
     points: award.points,
     multiplier: award.multiplier,
     matching,
     source,
   });
+  // Perfect swap: a matching bullet kill landed within a blink of the swap.
+  if (matching && source === 'bullet' && state.time - state.lastSwapAt <= PLAYER_TUNING.perfectSwapWindow) {
+    state.perfectSwaps++;
+    const bonus = addScore(state, PLAYER_TUNING.perfectSwapBonus, enemy.x, enemy.y, 'PERFECT SWAP');
+    emit(state, { type: 'perfectSwap', x: enemy.x, y: enemy.y, points: bonus.points, polarity: enemy.polarity });
+  }
   if (enemy.kind === 'splitter') {
     for (let i = 0; i < 3; i++) {
       const angle = enemy.rotation + (i / 3) * Math.PI * 2;
-      const dart = spawnEnemyAt(state, 'dart', enemy.polarity, enemy.x + Math.cos(angle) * 26, enemy.y + Math.sin(angle) * 26);
+      const dart = spawnEnemyAt(state, 'dart', enemy.polarity, enemy.x + Math.cos(angle) * 28, enemy.y + Math.sin(angle) * 28);
       dart.spawnTimer = 0.18;
       dart.vx = Math.cos(angle) * 120;
       dart.vy = Math.sin(angle) * 120;
     }
     emit(state, { type: 'split', x: enemy.x, y: enemy.y, polarity: enemy.polarity });
   }
-  if (enemy.kind === 'crown') {
-    state.boss = null;
-    state.slowMotionTimer = 0.6;
-    emit(state, { type: 'bossDie', x: enemy.x, y: enemy.y, points: award.points });
-    dropPickup(state, 'bomb', enemy.x - 40, enemy.y);
-    dropPickup(state, 'shard', enemy.x + 40, enemy.y);
+  if (enemy.kind === 'crown' || enemy.kind === 'maw') {
+    bossDown(state, enemy);
+  } else if (enemy.kind === 'helixCore') {
+    const boss = state.boss;
+    const survivor = boss && boss.cores.find((core) => !core.dead);
+    if (survivor) {
+      boss.enraged = true;
+      emit(state, { type: 'bossEnrage', x: survivor.x, y: survivor.y, polarity: survivor.polarity });
+      dropPowerup(state, enemy.x, enemy.y);
+    } else {
+      bossDown(state, enemy);
+    }
+  } else if (enemy.elite) {
+    dropPowerup(state, enemy.x, enemy.y);
   } else {
     maybeDropPickup(state, enemy);
   }
 }
 
+function bossDown(state, enemy) {
+  state.boss = null;
+  state.bossesDown++;
+  state.slowMotionTimer = 0.6;
+  emit(state, { type: 'bossDie', x: enemy.x, y: enemy.y });
+  dropPickup(state, 'bomb', enemy.x - 50, enemy.y);
+  dropPickup(state, 'shard', enemy.x + 50, enemy.y);
+  dropPowerup(state, enemy.x - 20, enemy.y + 30);
+  dropPowerup(state, enemy.x + 20, enemy.y + 30);
+}
+
 function maybeDropPickup(state, enemy) {
   if (enemy.kind === 'bulwark') {
-    dropPickup(state, state.rng.chance(0.5) ? 'bomb' : 'shard', enemy.x, enemy.y);
+    if (state.rng.chance(0.55)) dropPowerup(state, enemy.x, enemy.y);
+    else dropPickup(state, state.rng.chance(0.5) ? 'bomb' : 'shard', enemy.x, enemy.y);
     return;
   }
   const roll = state.rng.next();
   if (roll < 0.16) dropPickup(state, 'core', enemy.x, enemy.y);
   else if (roll < 0.215) dropPickup(state, 'shard', enemy.x, enemy.y);
   else if (roll < 0.255) dropPickup(state, 'bomb', enemy.x, enemy.y);
+  else if (roll < 0.275) dropPowerup(state, enemy.x, enemy.y);
 }
 
 function dropPickup(state, kind, x, y) {
@@ -699,13 +1037,19 @@ function dropPickup(state, kind, x, y) {
   });
 }
 
+function dropPowerup(state, x, y) {
+  const kind = POWERUP_KINDS[state.rng.int(0, POWERUP_KINDS.length - 1)];
+  dropPickup(state, 'power:' + kind, x, y);
+}
+
 function stepPickups(state, dt) {
   const player = state.player;
+  const magnetRadius = PLAYER_TUNING.magnetRadius * (state.powerups.magnet > 0 ? POWERUP_TUNING.magnet.radiusScale : 1);
   for (const pickup of state.pickups) {
     pickup.age += dt;
     if (player.alive) {
       const dist = distance(pickup.x, pickup.y, player.x, player.y);
-      if (dist < PLAYER_TUNING.magnetRadius && dist > 1) {
+      if (dist < magnetRadius && dist > 1) {
         const pull = 620 * dt;
         pickup.vx += ((player.x - pickup.x) / dist) * pull;
         pickup.vy += ((player.y - pickup.y) / dist) * pull;
@@ -719,6 +1063,15 @@ function stepPickups(state, dt) {
     pickup.y = clamp(pickup.y, ARENA_MARGIN + 10, ARENA_HEIGHT - ARENA_MARGIN - 10);
   }
   state.pickups = state.pickups.filter((pickup) => pickup.age < 14);
+}
+
+function segmentDistance(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSq = dx * dx + dy * dy;
+  let t = lengthSq > 0 ? ((px - ax) * dx + (py - ay) * dy) / lengthSq : 0;
+  t = clamp(t, 0, 1);
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
 function stepCollisions(state, dt) {
@@ -751,12 +1104,27 @@ function stepCollisions(state, dt) {
     }
     if (!untouchable && !dashing && dist < player.radius + bullet.radius - 2) {
       bullet.age = 999;
-      killPlayer(state, DEATH_CAUSES[bullet.sourceKind] || DEATH_CAUSES.bullet);
+      tryKillPlayer(state, DEATH_CAUSES[bullet.sourceKind] || DEATH_CAUSES.bullet);
       break;
     }
   }
   state.enemyBullets = state.enemyBullets.filter((b) => b.age < 900);
   if (!player.alive) return;
+
+  // The helix beam: graze it for chain, touch it and die.
+  const boss = state.boss;
+  if (boss && boss.kind === 'helix' && boss.cores.every((core) => !core.dead)) {
+    const [a, b] = boss.cores;
+    const dist = segmentDistance(player.x, player.y, a.x, a.y, b.x, b.y);
+    if (dist < PLAYER_TUNING.grazeRadius && boss.beamGrazeCooldown <= 0) {
+      boss.beamGrazeCooldown = 0.9;
+      registerGraze(state, player.x, player.y - 20);
+    }
+    if (!untouchable && !dashing && dist < player.radius + 8) {
+      tryKillPlayer(state, DEATH_CAUSES.helixBeam);
+      if (!player.alive) return;
+    }
+  }
 
   // Enemy bodies: dashing through one destroys it, touching one otherwise is fatal.
   for (const enemy of [...state.enemies]) {
@@ -772,7 +1140,7 @@ function stepCollisions(state, dt) {
       registerGraze(state, enemy.x, enemy.y);
     }
     if (!untouchable && !dashing && dist < enemy.radius + player.radius - 3) {
-      killPlayer(state, DEATH_CAUSES[enemy.kind] || DEATH_CAUSES.bullet);
+      tryKillPlayer(state, DEATH_CAUSES[enemy.kind] || DEATH_CAUSES.bullet);
       break;
     }
   }
@@ -798,6 +1166,22 @@ function registerGraze(state, x, y) {
 }
 
 function collectPickup(state, pickup) {
+  if (pickup.kind.startsWith('power:')) {
+    const kind = pickup.kind.slice(6);
+    if (kind === 'aegis') {
+      if (state.powerups.aegis) {
+        state.score += 300;
+        emit(state, { type: 'powerup', kind, x: pickup.x, y: pickup.y, points: 300 });
+      } else {
+        state.powerups.aegis = true;
+        emit(state, { type: 'powerup', kind, x: pickup.x, y: pickup.y, points: 0 });
+      }
+    } else {
+      state.powerups[kind] = POWERUP_TUNING[kind].seconds;
+      emit(state, { type: 'powerup', kind, x: pickup.x, y: pickup.y, points: 0 });
+    }
+    return;
+  }
   if (pickup.kind === 'core') {
     const award = addScore(state, 50, pickup.x, pickup.y, 'CORE');
     emit(state, { type: 'pickup', kind: 'core', x: pickup.x, y: pickup.y, points: award.points });
@@ -826,6 +1210,23 @@ function collectPickup(state, pickup) {
   }
 }
 
+// A fatal hit lands here first: an AEGIS shield eats it once, clearing the
+// nearby bullet field and buying a blink of invulnerability.
+function tryKillPlayer(state, cause) {
+  const player = state.player;
+  if (state.powerups.aegis) {
+    state.powerups.aegis = false;
+    state.waveDamageTaken = true;
+    player.invulnerableTimer = Math.max(player.invulnerableTimer, 1.5);
+    state.enemyBullets = state.enemyBullets.filter(
+      (bullet) => distance(bullet.x, bullet.y, player.x, player.y) > 230,
+    );
+    emit(state, { type: 'aegisSave', x: player.x, y: player.y, polarity: player.polarity });
+    return;
+  }
+  killPlayer(state, cause);
+}
+
 function killPlayer(state, cause) {
   const player = state.player;
   player.alive = false;
@@ -836,6 +1237,7 @@ function killPlayer(state, cause) {
   state.slowMotionTimer = 0.55;
   state.chainCount = 0;
   state.chainTimer = 0;
+  state.chainMilestone = 0;
   emit(state, { type: 'playerHit', x: player.x, y: player.y, cause, polarity: player.polarity });
   if (state.lives > 0) {
     state.respawnTimer = PLAYER_TUNING.respawnDelay;
@@ -857,7 +1259,10 @@ function stepWaveFlow(state, dt) {
   const cleared = state.spawnQueue.length === 0 && state.enemies.length === 0 && state.screen === SCREEN_PLAYING;
   if (!cleared) return;
   let bonus = 100 * state.wave;
-  if (!state.waveDamageTaken) bonus += 250;
+  if (!state.waveDamageTaken) {
+    bonus += 250;
+    state.flawlessWaves++;
+  }
   bonus += Math.max(0, 220 - Math.floor(state.waveTime) * 3);
   state.score += bonus;
   state.banner = {
@@ -879,6 +1284,8 @@ export function hashState(state) {
     state.lives,
     state.kills,
     state.grazes,
+    state.bossesDown,
+    state.featsEarned.length,
     state.enemies.length,
     state.rng.state,
     Math.round(state.player.x * 10),
