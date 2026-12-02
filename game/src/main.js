@@ -1,149 +1,67 @@
-// POLARITY DRIFT entry: canvas, fixed-timestep loop with hit-stop/slow-mo,
-// per-mode best persistence, and the ?shot= staging hook.
-
-import { ARENA_HEIGHT, ARENA_WIDTH, SIM_STEP } from './config.js';
-import { createAudio, ensureAudio, playEventSound, toggleMute, updateMusic } from './audio.js';
-import { applyEvent, createEffects, emitEngineTrail, updateEffects } from './effects.js';
-import { createInput, readInput } from './input.js';
-import { drawFrame } from './render.js';
-import { stageShot } from './shots.js';
-import { SCREEN_OVER, SCREEN_PLAYING, SCREEN_TITLE, createWorld, stepWorld } from './world.js';
-
-const BEST_KEY = 'polarity-drift-bests-v3';
-
+// POLARITY DRIFT entry: canvas, fixed-timestep loop with hit-stop/slow-mo, per-mode best persistence, and the ?shot= staging hook.
+import { ARENA_HEIGHT, ARENA_WIDTH, SIM_STEP } from './config.js'; import { createAudio, ensureAudio, playEventSound, toggleMute, updateMusic } from './audio.js';
+import { applyEvent, createEffects, emitEngineTrail, updateEffects } from './effects.js'; import { createInput, readInput } from './input.js'; import { drawFrame } from './render.js';
+import { stageShot } from './shots.js'; import { SCREEN_OVER, SCREEN_PLAYING, SCREEN_TITLE, createWorld, stepWorld } from './world.js'; const BEST_KEY = 'polarity-drift-bests-v4';
 function readBests() {
+  const bests = { endless: 0, bossrush: 0, blitz: 0, iron: 0 };
   try {
     const parsed = JSON.parse(window.localStorage.getItem(BEST_KEY) || '{}');
-    return {
-      endless: Math.max(0, parsed.endless | 0),
-      bossrush: Math.max(0, parsed.bossrush | 0),
-      blitz: Math.max(0, parsed.blitz | 0),
-    };
-  } catch (err) {
-    return { endless: 0, bossrush: 0, blitz: 0 };
-  }
+    for (const mode of Object.keys(bests)) bests[mode] = Math.max(0, parsed[mode] | 0);
+  } catch (err) { /* storage unavailable: play without persistence */ }
+  return bests;
 }
-
 function writeBests(bests) {
   try {
     window.localStorage.setItem(BEST_KEY, JSON.stringify(bests));
   } catch (err) {
   }
 }
-
 function parseQuery() {
-  const params = new URLSearchParams(window.location.search);
-  const seedRaw = parseInt(params.get('seed') || '7', 10);
-  return {
-    shot: params.get('shot') || '',
-    seed: Number.isFinite(seedRaw) ? seedRaw : 7,
-  };
+  const params = new URLSearchParams(window.location.search); const seedRaw = parseInt(params.get('seed') || '7', 10);
+  return { shot: params.get('shot') || '', seed: Number.isFinite(seedRaw) ? seedRaw : 7 };
 }
-
 function fitCanvas(canvas) {
-  const scale = Math.min(window.innerWidth / ARENA_WIDTH, window.innerHeight / ARENA_HEIGHT);
-  canvas.style.width = Math.floor(ARENA_WIDTH * scale) + 'px';
-  canvas.style.height = Math.floor(ARENA_HEIGHT * scale) + 'px';
+  const scale = Math.min(window.innerWidth / ARENA_WIDTH, window.innerHeight / ARENA_HEIGHT); canvas.style.width = Math.floor(ARENA_WIDTH * scale) + 'px'; canvas.style.height = Math.floor(ARENA_HEIGHT * scale) + 'px';
 }
-
 function boot() {
-  const canvas = document.getElementById('game');
-  const status = document.getElementById('status');
-  const ctx = canvas.getContext('2d');
-  canvas.width = ARENA_WIDTH;
-  canvas.height = ARENA_HEIGHT;
-  fitCanvas(canvas);
-  window.addEventListener('resize', () => fitCanvas(canvas));
-
-  const { shot, seed } = parseQuery();
-  const audio = createAudio();
-
+  const canvas = document.getElementById('game'); const status = document.getElementById('status'); const ctx = canvas.getContext('2d'); canvas.width = ARENA_WIDTH;
+  canvas.height = ARENA_HEIGHT; fitCanvas(canvas); window.addEventListener('resize', () => fitCanvas(canvas)); const { shot, seed } = parseQuery(); const audio = createAudio();
   function toLogical(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    return {
-      x: ((clientX - rect.left) / rect.width) * ARENA_WIDTH,
-      y: ((clientY - rect.top) / rect.height) * ARENA_HEIGHT,
-    };
+    return { x: ((clientX - rect.left) / rect.width) * ARENA_WIDTH, y: ((clientY - rect.top) / rect.height) * ARENA_HEIGHT };
   }
-
   if (shot) {
     const staged = stageShot(shot, seed);
     if (staged) {
-      drawFrame(ctx, staged.state, staged.fx, {
-        aimX: staged.aimX,
-        aimY: staged.aimY,
-        clock: staged.clock,
-        muted: false,
-      });
-      status.textContent = 'POLARITY DRIFT staged scene: ' + shot;
+      drawFrame(ctx, staged.state, staged.fx, { aimX: staged.aimX, aimY: staged.aimY, clock: staged.clock, muted: false }); status.textContent = 'POLARITY DRIFT staged scene: ' + shot;
       return;
     }
   }
-
-  const world = createWorld(seed);
-  world.modeBests = readBests();
-  world.best = world.modeBests.endless;
-  const fx = createEffects(seed);
-  const input = createInput(canvas, toLogical);
-  let clock = 0;
-  let accumulator = 0;
-  let lastTimestamp = performance.now();
-  let announcedScreen = '';
-
+  const world = createWorld(seed); world.modeBests = readBests(); world.best = world.modeBests.endless; const fx = createEffects(seed);
+  const input = createInput(canvas, toLogical); let clock = 0; let accumulator = 0; let lastTimestamp = performance.now(); let announcedScreen = '';
   function announce() {
-    const key = world.screen + ':' + world.wave + ':' + world.lives;
-    if (key === announcedScreen) return;
-    announcedScreen = key;
-    if (world.screen === SCREEN_TITLE) status.textContent = 'POLARITY DRIFT title screen. Press Enter to play.';
+    const key = world.screen + ':' + world.wave + ':' + world.lives; if (key === announcedScreen) return; announcedScreen = key; if (world.screen === SCREEN_TITLE) status.textContent = 'POLARITY DRIFT title screen. Press Enter to play.';
     else if (world.screen === SCREEN_OVER) status.textContent = 'Game over. Final score ' + world.finalScore + '. Press R to retry.';
     else status.textContent = 'Wave ' + world.wave + ', score ' + world.score + ', lives ' + world.lives + '.';
   }
-
   function frame(timestamp) {
-    const realDt = Math.min(0.1, (timestamp - lastTimestamp) / 1000);
-    lastTimestamp = timestamp;
-    clock += realDt;
-
-    const frameInput = readInput(input);
-    if (frameInput.interacted) ensureAudio(audio);
-    if (frameInput.mutePressed) toggleMute(audio);
-
-    let simDt = realDt;
+    const realDt = Math.min(0.1, (timestamp - lastTimestamp) / 1000); lastTimestamp = timestamp; clock += realDt; const frameInput = readInput(input);
+    if (frameInput.interacted) ensureAudio(audio); if (frameInput.mutePressed) toggleMute(audio); let simDt = realDt;
     if (fx.hitStopTimer > 0) {
-      fx.hitStopTimer -= realDt;
-      simDt = 0;
-    } else if (world.slowMotionTimer > 0) {
-      simDt = realDt * 0.35;
-    }
-    accumulator += simDt;
-
-    let firstStep = true;
+      fx.hitStopTimer -= realDt; simDt = 0;
+    } else if (world.slowMotionTimer > 0) { simDt = realDt * 0.35; }
+    accumulator += simDt; let firstStep = true;
     while (accumulator >= SIM_STEP) {
-      const stepInput = firstStep ? frameInput : { ...frameInput, swapPressed: false, dashPressed: false, bombPressed: false, pausePressed: false, restartPressed: false, startPressed: false, mutePressed: false, modePrevPressed: false, modeNextPressed: false, modePick: -1 };
-      firstStep = false;
-      stepWorld(world, stepInput, SIM_STEP);
+      const stepInput = firstStep ? frameInput : { ...frameInput, swapPressed: false, dashPressed: false, bombPressed: false, ultimatePressed: false, pausePressed: false, restartPressed: false, startPressed: false, mutePressed: false, modePrevPressed: false, modeNextPressed: false, modePick: -1 };
+      firstStep = false; stepWorld(world, stepInput, SIM_STEP);
       for (const event of world.events) {
-        applyEvent(fx, event);
-        playEventSound(audio, event);
-        if (event.type === 'gameOver') writeBests(world.modeBests);
+        applyEvent(fx, event); playEventSound(audio, event); if (event.type === 'gameOver') writeBests(world.modeBests);
       }
       accumulator -= SIM_STEP;
     }
-    emitEngineTrail(fx, world.player);
-    updateEffects(fx, realDt);
-    updateMusic(audio, realDt, world.wave, world.screen === SCREEN_PLAYING && !world.paused);
-
-    drawFrame(ctx, world, fx, {
-      aimX: frameInput.aimX,
-      aimY: frameInput.aimY,
-      clock,
-      muted: audio.muted,
-    });
-    announce();
-    window.requestAnimationFrame(frame);
+    emitEngineTrail(fx, world.player); updateEffects(fx, realDt); updateMusic(audio, realDt, world.wave, world.screen === SCREEN_PLAYING && !world.paused);
+    drawFrame(ctx, world, fx, { aimX: frameInput.aimX, aimY: frameInput.aimY, clock, muted: audio.muted }); announce(); window.requestAnimationFrame(frame);
   }
-
   window.requestAnimationFrame(frame);
 }
-
 boot();

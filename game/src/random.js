@@ -1,14 +1,10 @@
 // Seeded RNG: the sim never touches Math.random, so a seed plus an input
 // script always replays the identical run.
-
 export function createRng(seed) {
   const rng = {
     state: (seed >>> 0) || 0x9e3779b9,
     next() {
-      rng.state = (rng.state + 0x6d2b79f5) >>> 0;
-      let t = rng.state;
-      t = Math.imul(t ^ (t >>> 15), t | 1);
-      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      rng.state = (rng.state + 0x6d2b79f5) >>> 0; let t = rng.state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     },
     range(min, max) {
@@ -29,21 +25,7 @@ export function createRng(seed) {
   };
   return rng;
 }
-
-export function clamp(value, min, max) {
-  return value < min ? min : value > max ? max : value;
-}
-
-export function distance(ax, ay, bx, by) {
-  const dx = bx - ax;
-  const dy = by - ay;
-  return Math.sqrt(dx * dx + dy * dy);
-}
-
-export function angleTo(ax, ay, bx, by) {
-  return Math.atan2(by - ay, bx - ax);
-}
-
-export function formatScore(value) {
-  return Math.floor(value).toLocaleString('en-US');
-}
+export function clamp(value, min, max) { return value < min ? min : value > max ? max : value; }
+export function distance(ax, ay, bx, by) { const dx = bx - ax; const dy = by - ay; return Math.sqrt(dx * dx + dy * dy); }
+export function angleTo(ax, ay, bx, by) { return Math.atan2(by - ay, bx - ax); }
+export function formatScore(value) { return Math.floor(value).toLocaleString('en-US'); }
